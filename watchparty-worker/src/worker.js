@@ -60,6 +60,12 @@ function sanitizeAvatar(raw) {
   return "";
 }
 
+function sanitizeColor(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  return "";
+}
+
 function pickColor(seed) {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -338,7 +344,7 @@ export class WatchPartyRoom extends DurableObject {
       const peerId = String(url.searchParams.get("peerId") || crypto.randomUUID()).slice(0, 64);
       const name = sanitizeName(url.searchParams.get("name"));
       const avatar = sanitizeAvatar(url.searchParams.get("avatar"));
-      const color = pickColor(peerId + name);
+      const color = sanitizeColor(url.searchParams.get("color")) || pickColor(peerId + name);
       const now = Date.now();
 
       let hadExistingSocket = false;

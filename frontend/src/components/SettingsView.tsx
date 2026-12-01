@@ -11,6 +11,7 @@ import {
   PlayCircle,
   RefreshCw,
   RotateCcw,
+  Shuffle,
   Trash2,
   Upload,
   User,
@@ -19,6 +20,7 @@ import {
 import {
   ACCENT_COLORS,
   DEFAULT_SETTINGS,
+  NAME_COLOR_PRESETS,
   THEMES,
   type AccentId,
   type AppSettings,
@@ -153,6 +155,7 @@ export function SettingsView({
   const [avatarDrawerOpen, setAvatarDrawerOpen] = useState(false);
   const [recentCount, setRecentCount] = useState(() => getRecentSearches().length);
   const [toast, setToast] = useState('');
+  const [nameColorOpen, setNameColorOpen] = useState(false);
 
   useEffect(() => {
     const cur = updateStatus?.state ?? null;
@@ -170,6 +173,7 @@ export function SettingsView({
 
   useEffect(() => {
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    if (subRoute !== 'profile') setNameColorOpen(false);
   }, [subRoute]);
 
   useEffect(() => {
@@ -647,15 +651,123 @@ export function SettingsView({
                     <label htmlFor="vela-profile-name" className="profileFieldLabel">
                       Il tuo nome
                     </label>
-                    <input
-                      id="vela-profile-name"
-                      type="text"
-                      className="partyInput profileNameInput"
-                      placeholder="Es. Marco"
-                      maxLength={22}
-                      value={settings.profileName}
-                      onChange={(e) => onUpdateSettings({ profileName: e.target.value })}
-                    />
+                    <div className="profileNameInputWrap">
+                      <input
+                        id="vela-profile-name"
+                        type="text"
+                        className="partyInput profileNameInput"
+                        placeholder="Es. Marco"
+                        maxLength={22}
+                        value={settings.profileName}
+                        style={
+                          settings.profileNameColor
+                            ? { color: settings.profileNameColor }
+                            : undefined
+                        }
+                        onChange={(e) => onUpdateSettings({ profileName: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className={`profileNameColorTrigger tapScaleBtn${
+                          nameColorOpen ? ' open' : ''
+                        }${!settings.profileNameColor ? ' isRandom' : ''}`}
+                        aria-label="Scegli colore del nome"
+                        aria-expanded={nameColorOpen}
+                        title={`Colore nome: ${
+                          NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor)
+                            ?.label || 'Casuale'
+                        }`}
+                        onClick={() => setNameColorOpen((v) => !v)}
+                      >
+                        <span
+                          className={`profileNameColorOrb${
+                            !settings.profileNameColor ? ' isRandom' : ''
+                          }`}
+                          style={
+                            settings.profileNameColor
+                              ? { backgroundColor: settings.profileNameColor }
+                              : undefined
+                          }
+                        >
+                          {!settings.profileNameColor && (
+                            <Shuffle size={12} strokeWidth={2.5} aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {nameColorOpen && (
+                        <motion.div
+                          key="profile-name-color-tray"
+                          className="profileNameColorTray"
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                        >
+                          <div className="profileNameColorTrayInner">
+                            <div className="profileNameColorHeader">
+                              <span>Colore del nome</span>
+                              <span
+                                className="profileNameColorCurrent"
+                                style={
+                                  settings.profileNameColor
+                                    ? { color: settings.profileNameColor }
+                                    : undefined
+                                }
+                              >
+                                {NAME_COLOR_PRESETS.find(
+                                  (c) => c.id === settings.profileNameColor
+                                )?.label || 'Casuale'}
+                              </span>
+                            </div>
+                            <div className="profileNameColorGrid" role="radiogroup" aria-label="Colore del nome">
+                              {NAME_COLOR_PRESETS.map((preset) => {
+                                const active = settings.profileNameColor === preset.id;
+                                const isRandom = !preset.hex;
+                                return (
+                                  <button
+                                    key={preset.id || 'random'}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    className={`profileNameColorChip tapScaleBtn${
+                                      active ? ' active' : ''
+                                    }`}
+                                    style={
+                                      active && preset.hex
+                                        ? { borderColor: preset.hex }
+                                        : undefined
+                                    }
+                                    onClick={() =>
+                                      onUpdateSettings({ profileNameColor: preset.id })
+                                    }
+                                  >
+                                    <span
+                                      className={`profileNameColorDot${
+                                        isRandom ? ' isRandom' : ''
+                                      }`}
+                                      style={
+                                        preset.hex
+                                          ? { backgroundColor: preset.hex }
+                                          : undefined
+                                      }
+                                    >
+                                      {isRandom && (
+                                        <Shuffle size={10} strokeWidth={2.6} aria-hidden="true" />
+                                      )}
+                                    </span>
+                                    <span className="profileNameColorLabel">{preset.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
                     <p className="profileFieldHint">
                       Viene usato automaticamente in chat e nelle stanze Watch Party.
                     </p>

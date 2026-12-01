@@ -542,7 +542,16 @@ export default function App() {
       setPartyInviteCode(null);
       setPartyJoinOpen(false);
       setPartySession(session);
-      startPlayback(playback);
+
+      const isAlreadyPlayingSame = Boolean(
+        playbackReq &&
+          !playbackReq.isTrailer &&
+          playbackReq.titleId === playback.titleId &&
+          (playbackReq.episode?.id ?? null) === (playback.episode?.id ?? null)
+      );
+      if (!isAlreadyPlayingSame) {
+        startPlayback(playback);
+      }
 
       if (playback.type === 'tv' && (!playback.episodes || playback.episodes.length === 0)) {
         fetchSeasonEpisodes(playback.titleId, playback.slug, playback.seasonNumber || 1)
@@ -557,7 +566,7 @@ export default function App() {
           .catch(() => {});
       }
     },
-    [startPlayback]
+    [playbackReq, startPlayback]
   );
 
   const handleJumpToGenre = useCallback(
@@ -1101,6 +1110,7 @@ export default function App() {
           targetRequest={partyModalTarget}
           inviteCode={partyInviteCode}
           profileName={settings.profileName}
+          profileNameColor={settings.profileNameColor}
           profileAvatar={settings.profileAvatar}
           defaultAllowAllControls={settings.partyDefaultAllowAll}
           onOpenProfileSettings={() => {
@@ -1136,8 +1146,14 @@ export default function App() {
           partyAutoOpenChat={settings.partyAutoOpenChat}
           partySwipeHaptics={settings.partySwipeHaptics}
           partyShowAvatars={settings.partyShowAvatars}
+          partyDefaultAllowAll={settings.partyDefaultAllowAll}
+          profileName={settings.profileName}
+          profileNameColor={settings.profileNameColor}
+          profileAvatar={settings.profileAvatar}
           onClose={handleClosePlayer}
           onLeaveParty={() => setPartySession(null)}
+          onStartParty={handleStartWatchParty}
+          onOpenProfileSettings={() => handleOpenSettings('profile')}
           onSaveProgress={handleSaveProgress}
           onChangeRequest={(next) => setPlaybackReq(next)}
         />

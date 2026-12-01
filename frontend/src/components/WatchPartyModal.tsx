@@ -19,6 +19,7 @@ interface WatchPartyModalProps {
   targetRequest: PlaybackRequest | null;
   inviteCode?: string | null;
   profileName: string;
+  profileNameColor?: string;
   profileAvatar: string;
   defaultAllowAllControls?: boolean;
   onOpenProfileSettings: () => void;
@@ -33,6 +34,7 @@ export function WatchPartyModal({
   targetRequest,
   inviteCode,
   profileName,
+  profileNameColor = '',
   profileAvatar,
   defaultAllowAllControls = false,
   onOpenProfileSettings,
@@ -194,6 +196,7 @@ export function WatchPartyModal({
         code: created.code,
         peerId,
         peerName: finalName,
+        peerColor: profileNameColor || '',
         peerAvatar: profileAvatar || '',
         hostId: created.hostId,
         allowAllControls,
@@ -241,6 +244,7 @@ export function WatchPartyModal({
         code: info.room.code,
         peerId,
         peerName: finalName,
+        peerColor: profileNameColor || '',
         peerAvatar: profileAvatar || '',
         hostId: info.room.hostId,
         allowAllControls: info.room.allowAllControls,
@@ -264,7 +268,12 @@ export function WatchPartyModal({
         )}
       </span>
       <div className="partyProfileMeta">
-        <span className="partyProfileName">{displayProfileName}</span>
+        <span
+          className="partyProfileName"
+          style={profileNameColor ? { color: profileNameColor } : undefined}
+        >
+          {displayProfileName}
+        </span>
         <span className="partyProfileHint">Profilo dalle Impostazioni</span>
       </div>
       <button

@@ -37,6 +37,7 @@ import {
   toPartyMedia,
 } from '../utils/watchParty';
 import { PlaySolidIcon } from './Icons';
+import { WatchPartyModal } from './WatchPartyModal';
 import type { FullscreenOrientationId } from '../settings';
 import type {
   PlaybackRequest,
@@ -59,8 +60,14 @@ interface VideoPlayerDialogProps {
   partyAutoOpenChat?: boolean;
   partySwipeHaptics?: boolean;
   partyShowAvatars?: boolean;
+  partyDefaultAllowAll?: boolean;
+  profileName?: string;
+  profileNameColor?: string;
+  profileAvatar?: string;
   onClose: () => void;
   onLeaveParty?: () => void;
+  onStartParty?: (playback: PlaybackRequest, session: WatchPartySession) => void;
+  onOpenProfileSettings?: () => void;
   onSaveProgress: (item: WatchProgressItem) => void;
   onChangeRequest: (next: PlaybackRequest) => void;
 }
@@ -261,8 +268,14 @@ export function VideoPlayerDialog({
   partyAutoOpenChat = true,
   partySwipeHaptics = true,
   partyShowAvatars = true,
+  partyDefaultAllowAll = false,
+  profileName = '',
+  profileNameColor = '',
+  profileAvatar = '',
   onClose,
   onLeaveParty,
+  onStartParty,
+  onOpenProfileSettings,
   onSaveProgress,
   onChangeRequest,
 }: VideoPlayerDialogProps) {
@@ -401,6 +414,13 @@ export function VideoPlayerDialog({
   const [unreadChat, setUnreadChat] = useState(0);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [partyNotice, setPartyNotice] = useState<{ id: number; text: string } | null>(null);
+  const [playerPartyModalOpen, setPlayerPartyModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!request || partySession) {
+      setPlayerPartyModalOpen(false);
+    }
+  }, [request, partySession]);
 
   const isPartyActive = Boolean(partySession);
   const isPartyHost = Boolean(partySession && partyHostId === partySession.peerId);
@@ -565,7 +585,8 @@ export function VideoPlayerDialog({
         partySession.peerId,
         partySession.peerName,
         isReconnect,
-        partySession.peerAvatar || ''
+        partySession.peerAvatar || '',
+        partySession.peerColor || ''
       );
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -1877,6 +1898,10 @@ export function VideoPlayerDialog({
       aria-label={request ? `Player: ${request.titleName}` : 'Video Player'}
       onCancel={(e) => {
         e.preventDefault();
+        if (playerPartyModalOpen) {
+          setPlayerPartyModalOpen(false);
+          return;
+        }
         handleClose();
       }}
     >
@@ -2261,6 +2286,22 @@ export function VideoPlayerDialog({
               </div>
 
               <div className="playerTopRight">
+                {!isPartyActive && !request?.isTrailer && onStartParty && (
+                  <button
+                    type="button"
+                    className="playerNextPill playerPartyIconPill tapScaleBtn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      videoRef.current?.pause();
+                      setOpenMenu('none');
+                      setPlayerPartyModalOpen(true);
+                    }}
+                    aria-label="Watch Party"
+                    title="Watch Party"
+                  >
+                    <Users size={15} strokeWidth={2.15} />
+                  </button>
+                )}
                 {nextEpisode && (
                   <button
                     type="button"
@@ -3457,6 +3498,34 @@ export function VideoPlayerDialog({
           </aside>
         )}
       </div>
+
+      {onStartParty && (
+        <WatchPartyModal
+          open={playerPartyModalOpen}
+          targetRequest={
+            request
+              ? {
+                  ...request,
+                  resumeAt: Math.floor(videoRef.current?.currentTime || request.resumeAt || 0),
+                }
+              : null
+          }
+          profileName={profileName}
+          profileNameColor={profileNameColor}
+          profileAvatar={profileAvatar}
+          defaultAllowAllControls={partyDefaultAllowAll}
+          onOpenProfileSettings={() => {
+            setPlayerPartyModalOpen(false);
+            onClose();
+            onOpenProfileSettings?.();
+          }}
+          onClose={() => setPlayerPartyModalOpen(false)}
+          onStartParty={(playback, session) => {
+            setPlayerPartyModalOpen(false);
+            onStartParty(playback, session);
+          }}
+        />
+      )}
     </dialog>
   );
 }

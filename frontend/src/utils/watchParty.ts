@@ -142,7 +142,8 @@ export function buildWatchPartyWsUrl(
   peerId: string,
   name: string,
   isReconnect = false,
-  avatar = ''
+  avatar = '',
+  color = ''
 ): string {
   const wsBase = WATCH_PARTY_BASE_URL.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
   const url = new URL(`${wsBase}/ws/room/${encodeURIComponent(code)}`);
@@ -150,6 +151,9 @@ export function buildWatchPartyWsUrl(
   url.searchParams.set('name', name.trim() || 'Ospite');
   if (avatar && avatar.startsWith('https://')) {
     url.searchParams.set('avatar', avatar.slice(0, 320));
+  }
+  if (color && /^#[0-9a-fA-F]{6}$/.test(color)) {
+    url.searchParams.set('color', color.toLowerCase());
   }
   if (isReconnect) {
     url.searchParams.set('reconnect', '1');

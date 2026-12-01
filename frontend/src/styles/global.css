@@ -3951,6 +3951,12 @@ dialog.playerDialog {
   transition: transform 0.24s var(--ease-out), background 0.22s ease;
 }
 
+.playerPartyIconPill {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .playerNextPill:hover {
     background: rgba(255, 255, 255, 0.2);
@@ -7181,10 +7187,159 @@ dialog.playerDialog {
   color: var(--text-muted);
 }
 
+.profileNameInputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
 .profileNameInput {
+  width: 100%;
   height: 46px;
+  padding-right: 52px;
   font-size: 15px;
   font-weight: 600;
+}
+
+.profileNameColorTrigger {
+  position: absolute;
+  right: 7px;
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.profileNameColorTrigger.open {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .profileNameColorTrigger:hover {
+    border-color: rgba(255, 255, 255, 0.26);
+    background: rgba(255, 255, 255, 0.09);
+  }
+}
+
+.profileNameColorOrb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #090a0d;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.profileNameColorOrb.isRandom,
+.profileNameColorDot.isRandom {
+  background: conic-gradient(
+    from 210deg,
+    #ff6b6b,
+    #fb923c,
+    #ffd166,
+    #34d399,
+    #4ecdc4,
+    #60a5fa,
+    #a78bfa,
+    #f472b6,
+    #ff6b6b
+  );
+  color: #090a0d;
+}
+
+.profileNameColorTray {
+  overflow: hidden;
+}
+
+.profileNameColorTrayInner {
+  margin-top: 2px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profileNameColorHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.profileNameColorCurrent {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.profileNameColorGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.profileNameColorChip {
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6.5px;
+  min-width: 0;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.profileNameColorChip.active {
+  border-color: rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .profileNameColorChip:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+}
+
+.profileNameColorDot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.profileNameColorLabel {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .profileFieldHint {

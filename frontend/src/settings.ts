@@ -7,6 +7,7 @@ export interface AppSettings {
   theme: ThemeId;
   accent: AccentId;
   profileName: string;
+  profileNameColor: string;
   profileAvatar: string;
   showRatings: boolean;
   mobileGridCols: 2 | 3;
@@ -29,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'obsidian',
   accent: 'red',
   profileName: '',
+  profileNameColor: '',
   profileAvatar: '',
   showRatings: true,
   mobileGridCols: 3,
@@ -46,6 +48,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   partySwipeHaptics: true,
   partyShowAvatars: true,
 };
+
+export const NAME_COLOR_PRESETS: Array<{ id: string; label: string; hex: string }> = [
+  { id: '', label: 'Casuale', hex: '' },
+  { id: '#ff6b6b', label: 'Corallo', hex: '#ff6b6b' },
+  { id: '#fb923c', label: 'Ambra', hex: '#fb923c' },
+  { id: '#ffd166', label: 'Oro', hex: '#ffd166' },
+  { id: '#34d399', label: 'Menta', hex: '#34d399' },
+  { id: '#4ecdc4', label: 'Turchese', hex: '#4ecdc4' },
+  { id: '#60a5fa', label: 'Cielo', hex: '#60a5fa' },
+  { id: '#a78bfa', label: 'Lavanda', hex: '#a78bfa' },
+  { id: '#f472b6', label: 'Rosa', hex: '#f472b6' },
+];
 
 export const ACCENT_COLORS: Record<AccentId, { label: string; hex: string }> = {
   red: { label: 'Cinema', hex: '#E50914' },
@@ -115,6 +129,11 @@ export function loadSettings(): AppSettings {
       ...parsed,
       profileName:
         typeof parsed.profileName === 'string' ? parsed.profileName : legacyName,
+      profileNameColor:
+        typeof parsed.profileNameColor === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(parsed.profileNameColor)
+          ? parsed.profileNameColor.toLowerCase()
+          : '',
       profileAvatar: typeof parsed.profileAvatar === 'string' ? parsed.profileAvatar : '',
     };
   } catch {

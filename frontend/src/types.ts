@@ -187,6 +187,7 @@ export interface WatchPartySession {
   code: string;
   peerId: string;
   peerName: string;
+  peerColor?: string;
   peerAvatar?: string;
   hostId: string;
   allowAllControls: boolean;
