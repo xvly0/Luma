@@ -83,7 +83,7 @@ const FIT_OPTIONS: Array<{ mode: VideoFitMode; label: string; hint: string }> = 
   { mode: 'cover', label: 'Riempi', hint: 'Senza bande' },
   { mode: 'fill', label: 'Estendi', hint: 'Schermo intero' },
 ];
-const REACTION_EMOJIS = ['😂', '❤️', '🔥', '😱', '👏', '🍿'];
+const REACTION_EMOJIS = ['❤️', '👌', '🤔', '😢', '😮'];
 
 const LANG_LABEL_MAP: Record<string, string> = {
   italian: 'Italiano',

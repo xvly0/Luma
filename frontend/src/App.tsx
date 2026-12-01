@@ -28,6 +28,7 @@ import { clearCachedProfileAvatar, warmProfileAvatarCache } from './utils/avatar
 import {
   claimPairingCode,
   createPairingCode,
+  hydrateSyncKeyFromDesktop,
   isDeviceSynced,
   performCloudSync,
   recordContinueChange,
@@ -475,6 +476,18 @@ export default function App() {
     },
     [applyMergedSync, getSyncSnapshot]
   );
+
+  useEffect(() => {
+    let disposed = false;
+    hydrateSyncKeyFromDesktop().then((linked) => {
+      if (!disposed && linked) {
+        setSyncLinked(true);
+      }
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!syncLinked) return;

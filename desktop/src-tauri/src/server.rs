@@ -11,8 +11,11 @@ use axum::{
     Json, Router,
 };
 use rust_embed::Embed;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::fs;
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -252,10 +255,62 @@ async fn static_handler(uri: Uri) -> Response {
     (StatusCode::NOT_FOUND, "Not Found").into_response()
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncKeyPayload {
+    sync_key: String,
+}
+
+fn sync_key_file_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Luma").join("sync-key.txt")
+}
+
+async fn get_sync_key_handler() -> Json<SyncKeyPayload> {
+    let key = fs::read_to_string(sync_key_file_path())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 24 && s.len() <= 128)
+        .unwrap_or_default();
+    Json(SyncKeyPayload { sync_key: key })
+}
+
+async fn put_sync_key_handler(Json(payload): Json<SyncKeyPayload>) -> StatusCode {
+    let trimmed = payload.sync_key.trim();
+    if trimmed.len() < 24 || trimmed.len() > 128 {
+        return StatusCode::BAD_REQUEST;
+    }
+    let path = sync_key_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::write(&path, trimmed).is_ok() {
+        StatusCode::OK
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+async fn delete_sync_key_handler() -> StatusCode {
+    let path = sync_key_file_path();
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    StatusCode::OK
+}
+
 pub fn build_router() -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]);
 
     Router::new()
@@ -276,21 +331,29 @@ pub fn build_router() -> Router {
         .route("/api/update/check", post(update_check_handler))
         .route("/api/update/install", post(update_install_handler))
         .route("/api/update/dismiss", post(update_dismiss_handler))
+        .route(
+            "/api/sync-key",
+            get(get_sync_key_handler)
+                .put(put_sync_key_handler)
+                .delete(delete_sync_key_handler),
+        )
         .fallback(static_handler)
         .layer(cors)
 }
 
 pub async fn bind_listener(preferred_port: u16) -> std::io::Result<(TcpListener, u16)> {
     let preferred_addr = SocketAddr::from(([127, 0, 0, 1], preferred_port));
-    match TcpListener::bind(preferred_addr).await {
-        Ok(listener) => {
+    // Wait briefly for a previous/updating instance to release preferred_port so WebView2 keeps a stable origin.
+    for attempt in 0..25 {
+        if let Ok(listener) = TcpListener::bind(preferred_addr).await {
             let port = listener.local_addr()?.port();
-            Ok((listener, port))
+            return Ok((listener, port));
         }
-        Err(_) => {
-            let fallback = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
-            let port = fallback.local_addr()?.port();
-            Ok((fallback, port))
+        if attempt < 24 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
+    let fallback = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
+    let port = fallback.local_addr()?.port();
+    Ok((fallback, port))
 }

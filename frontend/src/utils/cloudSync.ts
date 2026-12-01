@@ -112,12 +112,49 @@ export function isDeviceSynced(): boolean {
   return getSyncKey().length >= 24;
 }
 
+function persistDesktopSyncKey(key: string): void {
+  fetch('/api/sync-key', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ syncKey: key }),
+  }).catch(() => {});
+}
+
+function clearDesktopSyncKey(): void {
+  fetch('/api/sync-key', { method: 'DELETE' }).catch(() => {});
+}
+
+export async function hydrateSyncKeyFromDesktop(): Promise<boolean> {
+  const localKey = getSyncKey();
+  if (localKey.length >= 24) {
+    persistDesktopSyncKey(localKey);
+    return true;
+  }
+  try {
+    const resp = await fetch('/api/sync-key', { cache: 'no-store' });
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { syncKey?: string };
+    const diskKey = typeof data.syncKey === 'string' ? data.syncKey.trim() : '';
+    if (diskKey.length >= 24 && diskKey.length <= 128) {
+      cachedSecrets = null;
+      try {
+        localStorage.setItem(LS_SYNC_KEY, diskKey);
+      } catch {
+      }
+      return true;
+    }
+  } catch {
+  }
+  return false;
+}
+
 function saveSyncKey(key: string): void {
   cachedSecrets = null;
   try {
     localStorage.setItem(LS_SYNC_KEY, key);
   } catch {
   }
+  persistDesktopSyncKey(key);
 }
 
 export function unlinkSyncDevice(): void {
@@ -129,6 +166,7 @@ export function unlinkSyncDevice(): void {
     writeMeta(meta);
   } catch {
   }
+  clearDesktopSyncKey();
 }
 
 function readMeta(): LocalSyncMeta {
