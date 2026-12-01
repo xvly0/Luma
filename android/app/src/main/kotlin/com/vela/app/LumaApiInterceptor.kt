@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Request
 import java.io.ByteArrayInputStream
 
 object LumaApiInterceptor {
@@ -39,11 +40,80 @@ object LumaApiInterceptor {
                 dispatch(appContext, path, url, method)
             }
         } catch (err: Exception) {
+            val detail = err.message?.takeIf { it.isNotBlank() }
+                ?: err.cause?.message?.takeIf { it.isNotBlank() }
+                ?: "Connessione al catalogo non riuscita (${err.javaClass.simpleName})"
             jsonResponse(
                 502,
                 "Bad Gateway",
-                json.encodeToString(ErrorResponse(err.message ?: "Errore interno"))
+                json.encodeToString(ErrorResponse(detail))
             )
+        }
+    }
+
+    fun proxyMediaViaDoh(request: WebResourceRequest): WebResourceResponse? {
+        val urlStr = request.url?.toString() ?: return null
+        val method = request.method.uppercase()
+        if (method == "OPTIONS") {
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                204,
+                "No Content",
+                mapOf(
+                    "Access-Control-Allow-Origin" to "*",
+                    "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
+                    "Access-Control-Allow-Headers" to "Range, Content-Type, Accept, Origin"
+                ),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        if (method != "GET" && method != "HEAD") return null
+
+        return try {
+            val reqBuilder = Request.Builder()
+                .url(urlStr)
+                .header("User-Agent", DomainResolver.USER_AGENT)
+
+            val headers = request.requestHeaders ?: emptyMap()
+            headers.entries.forEach { (k, v) ->
+                if (k.equals("Range", ignoreCase = true) || k.equals("Accept", ignoreCase = true)) {
+                    reqBuilder.header(k, v)
+                }
+            }
+            val host = request.url.host.orEmpty().lowercase()
+            if (host.contains("vixcloud") || host.contains("scws-content")) {
+                reqBuilder.header("Referer", "https://vixcloud.co/")
+            } else {
+                reqBuilder.header("Referer", "${DomainResolver.currentDomain()}/")
+            }
+
+            if (method == "HEAD") reqBuilder.head() else reqBuilder.get()
+
+            val resp = DomainResolver.okHttpClient.newCall(reqBuilder.build()).execute()
+            val body = resp.body
+            val rawCt = resp.header("Content-Type") ?: "application/octet-stream"
+            val mime = rawCt.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+            val charset = rawCt.substringAfter("charset=", "").substringBefore(';').trim().ifEmpty { null }
+            val respHeaders = LinkedHashMap<String, String>()
+            respHeaders["Access-Control-Allow-Origin"] = "*"
+            respHeaders["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
+            resp.header("Accept-Ranges")?.let { respHeaders["Accept-Ranges"] = it }
+            resp.header("Content-Range")?.let { respHeaders["Content-Range"] = it }
+            resp.header("Content-Length")?.let { respHeaders["Content-Length"] = it }
+            resp.header("Cache-Control")?.let { respHeaders["Cache-Control"] = it }
+
+            val reason = resp.message.ifBlank { if (resp.code in 200..299) "OK" else "Error" }
+            WebResourceResponse(
+                mime,
+                charset,
+                resp.code,
+                reason,
+                respHeaders,
+                body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

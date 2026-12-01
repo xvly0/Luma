@@ -1,15 +1,17 @@
 use crate::catalog_service::CatalogService;
-use crate::domain_resolver::DomainResolver;
+use crate::domain_resolver::{DomainResolver, USER_AGENT};
 use crate::models::{ErrorResponse, HealthResponse};
 use crate::stream_resolver::StreamResolver;
 use crate::updater::DesktopUpdater;
 use axum::{
+    body::Body,
     extract::{Path, Query},
-    http::{header, HeaderValue, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use regex::Regex;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -18,6 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
+use url::Url;
 
 #[derive(Embed)]
 #[folder = "../../frontend/dist"]
@@ -163,6 +166,146 @@ async fn season_handler(
     }
 }
 
+#[derive(Deserialize)]
+struct DohProxyQuery {
+    url: String,
+}
+
+fn encode_query_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn proxy_url_for(raw: &str) -> String {
+    format!("/api/doh-proxy?url={}", encode_query_component(raw))
+}
+
+fn rewrite_m3u8(body: &str, base_url: &Url) -> String {
+    let uri_attr_re = Regex::new(r#"URI="([^"]+)""#).unwrap();
+    let mut lines = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            let rewritten = uri_attr_re.replace_all(line, |caps: &regex::Captures| {
+                let raw_uri = &caps[1];
+                match base_url.join(raw_uri) {
+                    Ok(abs) => format!(r#"URI="{}""#, proxy_url_for(abs.as_str())),
+                    Err(_) => caps[0].to_string(),
+                }
+            });
+            lines.push(rewritten.into_owned());
+        } else {
+            match base_url.join(trimmed) {
+                Ok(abs) => lines.push(proxy_url_for(abs.as_str())),
+                Err(_) => lines.push(line.to_string()),
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+async fn doh_proxy_handler(Query(q): Query<DohProxyQuery>, req_headers: HeaderMap) -> Response {
+    let Ok(parsed) = Url::parse(&q.url) else {
+        return err_response(StatusCode::BAD_REQUEST, "URL non valido");
+    };
+    if parsed.scheme() != "https" {
+        return err_response(StatusCode::BAD_REQUEST, "Schema non supportato");
+    }
+    let host = parsed.host_str().unwrap_or("");
+    let resolver = DomainResolver::global();
+    if !resolver.should_proxy_host(host) {
+        return err_response(StatusCode::FORBIDDEN, "Host non consentito");
+    }
+
+    let mut req = resolver
+        .client()
+        .get(parsed.as_str())
+        .header(header::USER_AGENT, USER_AGENT);
+    if host.to_ascii_lowercase().contains("vixcloud")
+        || host.to_ascii_lowercase().contains("scws-content")
+    {
+        req = req.header(header::REFERER, "https://vixcloud.co/");
+    } else {
+        req = req.header(header::REFERER, format!("{}/", resolver.current_domain()));
+    }
+    if let Some(range) = req_headers.get(header::RANGE) {
+        req = req.header(header::RANGE, range);
+    }
+    if let Some(accept) = req_headers.get(header::ACCEPT) {
+        req = req.header(header::ACCEPT, accept);
+    }
+
+    let Ok(resp) = req.send().await else {
+        return err_response(StatusCode::BAD_GATEWAY, "Risorsa non raggiungibile");
+    };
+
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+    let final_url = resp.url().clone();
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let is_m3u8 = ct.to_ascii_lowercase().contains("mpegurl")
+        || final_url.path().to_ascii_lowercase().ends_with(".m3u8")
+        || final_url.path().to_ascii_lowercase().contains("/playlist/");
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+
+    if is_m3u8 {
+        let Ok(text) = resp.text().await else {
+            return err_response(StatusCode::BAD_GATEWAY, "Errore lettura playlist");
+        };
+        let rewritten = rewrite_m3u8(&text, &final_url);
+        return builder
+            .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::from(rewritten))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    builder = builder.header(header::CONTENT_TYPE, ct);
+    for h in [
+        header::ACCEPT_RANGES,
+        header::CONTENT_RANGE,
+        header::CONTENT_LENGTH,
+        header::CACHE_CONTROL,
+    ] {
+        if let Some(v) = resp.headers().get(&h) {
+            builder = builder.header(h, v);
+        }
+    }
+    builder
+        .body(Body::from_stream(resp.bytes_stream()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn maybe_wrap_hls_url(mut res: crate::models::StreamResponse) -> crate::models::StreamResponse {
+    if let Ok(parsed) = Url::parse(&res.hls_url) {
+        if let Some(host) = parsed.host_str() {
+            if DomainResolver::global().is_host_blocked_by_os_dns(host).await {
+                res.hls_url = proxy_url_for(&res.hls_url);
+            }
+        }
+    }
+    res
+}
+
 async fn stream_handler(Path(id_str): Path<String>, Query(q): Query<StreamQuery>) -> Response {
     let Ok(id) = id_str.parse::<i32>() else {
         return err_response(StatusCode::BAD_REQUEST, "ID titolo non valido");
@@ -173,7 +316,7 @@ async fn stream_handler(Path(id_str): Path<String>, Query(q): Query<StreamQuery>
         .resolve_hls(id, episode_id, refresh)
         .await
     {
-        Ok(res) => Json(res).into_response(),
+        Ok(res) => Json(maybe_wrap_hls_url(res).await).into_response(),
         Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
     }
 }
@@ -195,7 +338,7 @@ async fn preview_impl(id_str: String, slug: String, q: PreviewQuery) -> Response
         .resolve_preview_hls(id, &embed_url, refresh)
         .await
     {
-        Ok(res) => Json(res).into_response(),
+        Ok(res) => Json(maybe_wrap_hls_url(res).await).into_response(),
         Err(e) => err_response(StatusCode::BAD_GATEWAY, e),
     }
 }
@@ -327,6 +470,7 @@ pub fn build_router() -> Router {
         .route("/api/stream/{id}", get(stream_handler))
         .route("/api/preview/{id}", get(preview_no_slug_handler))
         .route("/api/preview/{id}/{slug}", get(preview_with_slug_handler))
+        .route("/api/doh-proxy", get(doh_proxy_handler))
         .route("/api/update/status", get(update_status_handler))
         .route("/api/update/check", post(update_check_handler))
         .route("/api/update/install", post(update_install_handler))

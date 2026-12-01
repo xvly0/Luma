@@ -31,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
+import com.cineapp.services.DomainResolver
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
@@ -125,7 +126,13 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val req = request ?: return null
                 val url = req.url ?: return null
-                if (url.host != LumaApiInterceptor.APP_HOST) return null
+                val host = url.host.orEmpty()
+                if (host != LumaApiInterceptor.APP_HOST) {
+                    if (url.scheme == "https" && DomainResolver.shouldProxyViaDoh(host)) {
+                        return LumaApiInterceptor.proxyMediaViaDoh(req)
+                    }
+                    return null
+                }
 
                 val path = url.path.orEmpty()
                 if (path.startsWith("/api/")) {

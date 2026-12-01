@@ -36,10 +36,16 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Ktor Client CIO & Coroutines
+# Ktor Client OkHttp, OkHttp & Coroutines
 -keep class io.ktor.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 -dontwarn io.ktor.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
 -dontwarn kotlinx.atomicfu.**
 -dontwarn org.slf4j.**
 -dontwarn java.lang.management.**
