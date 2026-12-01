@@ -7216,7 +7216,10 @@ dialog.playerDialog {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition:
+    transform 0.22s var(--ease-out),
+    border-color 0.2s ease,
+    background 0.2s ease;
 }
 
 .profileNameColorTrigger.open {
@@ -7306,7 +7309,11 @@ dialog.playerDialog {
   gap: 6.5px;
   min-width: 0;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+  transition:
+    transform 0.22s var(--ease-out),
+    border-color 0.2s ease,
+    background 0.2s ease,
+    color 0.2s ease;
 }
 
 .profileNameColorChip.active {
@@ -7321,6 +7328,57 @@ dialog.playerDialog {
     background: rgba(255, 255, 255, 0.08);
     color: #ffffff;
   }
+}
+
+.profileNameCustomBtn {
+  grid-column: 1 / -1;
+  position: relative;
+  overflow: hidden;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition:
+    transform 0.22s var(--ease-out),
+    border-color 0.2s ease,
+    background 0.2s ease,
+    color 0.2s ease;
+}
+
+.profileNameCustomBtn.active {
+  border-color: rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .profileNameCustomBtn:hover {
+    border-color: rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.085);
+    color: #ffffff;
+  }
+}
+
+.profileNameCustomInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  margin: 0;
 }
 
 .profileNameColorDot {
@@ -7340,6 +7398,12 @@ dialog.playerDialog {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.settingsProfileAvatar.hasImg,
+.profileAvatarHeroBtn.hasImg,
+.partyProfileAvatar.hasImg {
+  background: #14161d;
 }
 
 .profileFieldHint {

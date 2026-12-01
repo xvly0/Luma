@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   Palette,
+  Pipette,
   PlayCircle,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,11 @@ import {
 import { getRecentSearches } from '../storage';
 import type { EpisodeProgressMap, MediaItem, WatchProgressItem } from '../types';
 import type { UpdateStatus } from '../utils/updater';
+import {
+  clearCachedProfileAvatar,
+  useCachedAvatarSrc,
+  warmProfileAvatarCache,
+} from '../utils/avatarCache';
 import { APP_VERSION } from '../version';
 import { AvatarPickerDrawer } from './AvatarPickerDrawer';
 
@@ -156,6 +162,14 @@ export function SettingsView({
   const [recentCount, setRecentCount] = useState(() => getRecentSearches().length);
   const [toast, setToast] = useState('');
   const [nameColorOpen, setNameColorOpen] = useState(false);
+  const cachedProfileAvatar = useCachedAvatarSrc(settings.profileAvatar);
+  const matchedNamePreset = NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor);
+  const isCustomNameColor = Boolean(settings.profileNameColor && !matchedNamePreset);
+  const activeColorLabel = matchedNamePreset
+    ? matchedNamePreset.label
+    : settings.profileNameColor
+      ? settings.profileNameColor.toUpperCase()
+      : 'Casuale';
 
   useEffect(() => {
     const cur = updateStatus?.state ?? null;
@@ -460,12 +474,14 @@ export function SettingsView({
                   className="settingsProfileBanner tapScaleBtn"
                   onClick={() => onOpenSubRoute('profile')}
                 >
-                  <span className="settingsProfileAvatar">
+                  <span className={`settingsProfileAvatar${settings.profileAvatar ? ' hasImg' : ''}`}>
                     {settings.profileAvatar ? (
                       <img
-                        src={settings.profileAvatar}
+                        src={cachedProfileAvatar}
                         alt={displayName}
                         className="settingsProfileAvatarImg"
+                        loading="eager"
+                        decoding="sync"
                       />
                     ) : (
                       <span className="settingsProfileAvatarFallback">
@@ -602,15 +618,17 @@ export function SettingsView({
                   <div className="profileAvatarStage">
                     <button
                       type="button"
-                      className="profileAvatarHeroBtn tapScaleBtn"
+                      className={`profileAvatarHeroBtn tapScaleBtn${settings.profileAvatar ? ' hasImg' : ''}`}
                       onClick={() => setAvatarDrawerOpen(true)}
                       aria-label="Scegli foto profilo"
                     >
                       {settings.profileAvatar ? (
                         <img
-                          src={settings.profileAvatar}
+                          src={cachedProfileAvatar}
                           alt={displayName}
                           className="profileAvatarHeroImg"
+                          loading="eager"
+                          decoding="sync"
                         />
                       ) : (
                         <span className="profileAvatarHeroFallback">
@@ -635,6 +653,7 @@ export function SettingsView({
                           type="button"
                           className="profileRemoveTextBtn"
                           onClick={() => {
+                            clearCachedProfileAvatar();
                             onUpdateSettings({ profileAvatar: '' });
                             showToast('Foto profilo rimossa');
                           }}
@@ -656,7 +675,7 @@ export function SettingsView({
                         id="vela-profile-name"
                         type="text"
                         className="partyInput profileNameInput"
-                        placeholder="Es. Marco"
+                        placeholder="Es. Giulia"
                         maxLength={22}
                         value={settings.profileName}
                         style={
@@ -673,10 +692,7 @@ export function SettingsView({
                         }${!settings.profileNameColor ? ' isRandom' : ''}`}
                         aria-label="Scegli colore del nome"
                         aria-expanded={nameColorOpen}
-                        title={`Colore nome: ${
-                          NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor)
-                            ?.label || 'Casuale'
-                        }`}
+                        title={`Colore nome: ${activeColorLabel}`}
                         onClick={() => setNameColorOpen((v) => !v)}
                       >
                         <span
@@ -717,9 +733,7 @@ export function SettingsView({
                                     : undefined
                                 }
                               >
-                                {NAME_COLOR_PRESETS.find(
-                                  (c) => c.id === settings.profileNameColor
-                                )?.label || 'Casuale'}
+                                {activeColorLabel}
                               </span>
                             </div>
                             <div className="profileNameColorGrid" role="radiogroup" aria-label="Colore del nome">
@@ -762,6 +776,45 @@ export function SettingsView({
                                   </button>
                                 );
                               })}
+
+                              <label
+                                className={`profileNameCustomBtn tapScaleBtn${
+                                  isCustomNameColor ? ' active' : ''
+                                }`}
+                                title="Scegli colore personalizzato"
+                                style={
+                                  isCustomNameColor
+                                    ? { borderColor: settings.profileNameColor }
+                                    : undefined
+                                }
+                              >
+                                {isCustomNameColor ? (
+                                  <span
+                                    className="profileNameColorDot"
+                                    style={{ backgroundColor: settings.profileNameColor }}
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Pipette size={13.5} strokeWidth={2.2} aria-hidden="true" />
+                                )}
+                                <span>
+                                  {isCustomNameColor
+                                    ? `Custom · ${settings.profileNameColor.toUpperCase()}`
+                                    : 'Custom'}
+                                </span>
+                                <input
+                                  type="color"
+                                  className="profileNameCustomInput"
+                                  aria-label="Scegli colore personalizzato"
+                                  value={settings.profileNameColor || '#e50914'}
+                                  onChange={(e) => {
+                                    const hex = e.target.value.trim().toLowerCase();
+                                    if (/^#[0-9a-f]{6}$/.test(hex)) {
+                                      onUpdateSettings({ profileNameColor: hex });
+                                    }
+                                  }}
+                                />
+                              </label>
                             </div>
                           </div>
                         </motion.div>
@@ -1403,6 +1456,11 @@ export function SettingsView({
         open={avatarDrawerOpen}
         selectedUrl={settings.profileAvatar}
         onSelect={(url) => {
+          if (url) {
+            void warmProfileAvatarCache(url);
+          } else {
+            clearCachedProfileAvatar();
+          }
           onUpdateSettings({ profileAvatar: url });
           showToast(url ? 'Foto profilo aggiornata' : 'Foto profilo rimossa');
         }}

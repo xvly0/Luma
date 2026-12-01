@@ -24,6 +24,7 @@ import {
   type UpdateStatus,
 } from './utils/updater';
 import { extractRoomCode } from './utils/watchParty';
+import { clearCachedProfileAvatar, warmProfileAvatarCache } from './utils/avatarCache';
 import {
   applySettingsToDocument,
   loadSettings,
@@ -216,6 +217,14 @@ export default function App() {
       window.clearInterval(id);
     };
   }, [updateStatus?.supported, updateStatus?.state]);
+
+  useEffect(() => {
+    if (settings.profileAvatar) {
+      void warmProfileAvatarCache(settings.profileAvatar);
+    } else {
+      clearCachedProfileAvatar();
+    }
+  }, [settings.profileAvatar]);
 
   const handleCheckUpdates = useCallback(async () => {
     const next = await triggerUpdateCheck(true);

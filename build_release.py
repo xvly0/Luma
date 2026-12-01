@@ -25,8 +25,28 @@ VERSION_FILE = ROOT / "version.json"
 FRONTEND_DIR = ROOT / "frontend"
 ANDROID_DIR = ROOT / "android"
 DESKTOP_TAURI_DIR = ROOT / "desktop" / "src-tauri"
+DESKTOP_INSTALLER_NSI = ROOT / "desktop" / "installer" / "luma.nsi"
 DESKTOP_RELEASE_DIR = ROOT / "desktop" / "release"
 RELEASES_DIR = ROOT / "releases"
+
+
+def find_makensis() -> Path | None:
+    found = shutil.which("makensis")
+    if found:
+        return Path(found)
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
+    candidates = [
+        Path(r"C:\Program Files (x86)\NSIS\makensis.exe"),
+        Path(r"C:\Program Files\NSIS\makensis.exe"),
+        local_app / "tauri" / "NSIS" / "makensis.exe",
+    ]
+    tauri_nsis_dir = local_app / "tauri" / "NSIS"
+    if tauri_nsis_dir.exists():
+        candidates.extend(sorted(tauri_nsis_dir.glob("nsis-*/makensis.exe"), reverse=True))
+    for c in candidates:
+        if c.exists():
+            return c
+    return None
 
 
 def run_step(title: str, cmd: list[str], cwd: Path) -> None:
@@ -168,7 +188,7 @@ def main() -> int:
         exe_src = DESKTOP_TAURI_DIR / "target" / "release" / "luma.exe"
         if not exe_src.exists():
             raise FileNotFoundError(f"Expected EXE not found: {exe_src}")
-        exe_out = RELEASES_DIR / f"Luma-v{version}-windows.exe"
+        exe_out = RELEASES_DIR / f"Luma-v{version}-windows-portable.exe"
         shutil.copy2(exe_src, exe_out)
         DESKTOP_RELEASE_DIR.mkdir(parents=True, exist_ok=True)
         try:
@@ -176,6 +196,27 @@ def main() -> int:
         except PermissionError:
             print("  [WARN] desktop/release/Luma.exe is currently open; skipped overwriting it.")
         artifacts.append(exe_out)
+
+        makensis = find_makensis()
+        if makensis and DESKTOP_INSTALLER_NSI.exists():
+            setup_out = RELEASES_DIR / f"Luma-Setup-v{version}.exe"
+            icon_path = DESKTOP_TAURI_DIR / "icons" / "icon.ico"
+            run_step(
+                "Building Windows Installer (NSIS)",
+                [
+                    str(makensis),
+                    f"/DAPP_VERSION={version}",
+                    f"/DEXE_PATH={exe_src}",
+                    f"/DICON_PATH={icon_path}",
+                    f"/DOUT_FILE={setup_out}",
+                    str(DESKTOP_INSTALLER_NSI),
+                ],
+                ROOT,
+            )
+            if setup_out.exists():
+                artifacts.append(setup_out)
+        else:
+            print("  [WARN] NSIS (makensis) not found; skipped Windows installer build.")
 
     if artifacts:
         checksum_lines = []

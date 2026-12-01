@@ -8,6 +8,7 @@ import {
   getOrCreatePeerId,
   toPartyMedia,
 } from '../utils/watchParty';
+import { useCachedAvatarSrc } from '../utils/avatarCache';
 import type {
   PlaybackRequest,
   WatchPartyRoomSnapshot,
@@ -175,6 +176,7 @@ export function WatchPartyModal({
   }, [open, onClose]);
 
   const displayProfileName = profileName.trim() || 'Ospite';
+  const cachedProfileAvatar = useCachedAvatarSrc(profileAvatar);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -258,9 +260,15 @@ export function WatchPartyModal({
 
   const renderProfileStrip = () => (
     <div className="partyProfileStrip">
-      <span className="partyProfileAvatar">
+      <span className={`partyProfileAvatar${profileAvatar ? ' hasImg' : ''}`}>
         {profileAvatar ? (
-          <img src={profileAvatar} alt={displayProfileName} className="partyProfileAvatarImg" />
+          <img
+            src={cachedProfileAvatar}
+            alt={displayProfileName}
+            className="partyProfileAvatarImg"
+            loading="eager"
+            decoding="sync"
+          />
         ) : profileName.trim() ? (
           <span>{displayProfileName.slice(0, 1).toUpperCase()}</span>
         ) : (

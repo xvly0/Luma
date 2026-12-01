@@ -359,9 +359,12 @@ fn parse_release_json(obj: &Value) -> Option<ReleaseAsset> {
     let exe_assets: Vec<&Value> = assets
         .iter()
         .filter(|a| {
-            a.get("name")
-                .and_then(|n| n.as_str())
-                .is_some_and(|n| n.to_ascii_lowercase().ends_with(".exe"))
+            a.get("name").and_then(|n| n.as_str()).is_some_and(|n| {
+                let lower = n.to_ascii_lowercase();
+                lower.ends_with(".exe")
+                    && !lower.contains("setup")
+                    && !lower.contains("installer")
+            })
         })
         .collect();
     if exe_assets.is_empty() {
@@ -374,6 +377,13 @@ fn parse_release_json(obj: &Value) -> Option<ReleaseAsset> {
             a.get("name")
                 .and_then(|n| n.as_str())
                 .is_some_and(|n| n.eq_ignore_ascii_case("Luma.exe"))
+        })
+        .or_else(|| {
+            exe_assets.iter().find(|a| {
+                a.get("name")
+                    .and_then(|n| n.as_str())
+                    .is_some_and(|n| n.to_ascii_lowercase().contains("portable"))
+            })
         })
         .or_else(|| {
             exe_assets.iter().find(|a| {

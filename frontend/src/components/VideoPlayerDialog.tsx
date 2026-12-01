@@ -36,6 +36,7 @@ import {
   buildWatchPartyWsUrl,
   toPartyMedia,
 } from '../utils/watchParty';
+import { getCachedAvatarSrc } from '../utils/avatarCache';
 import { PlaySolidIcon } from './Icons';
 import { WatchPartyModal } from './WatchPartyModal';
 import type { FullscreenOrientationId } from '../settings';
@@ -2117,10 +2118,12 @@ export function VideoPlayerDialog({
                     onClick={() => setChatOpen(true)}
                   >
                     <div className="velaBubbleHeader" style={{ color: b.color }}>
-                      {b.avatar ? (
-                        <img src={b.avatar} alt="" className="velaBubbleAvatarImg" />
-                      ) : (
-                        <span className="velaBubbleDot" style={{ backgroundColor: b.color }} />
+                      {b.avatar && (
+                        <img
+                          src={getCachedAvatarSrc(b.avatar)}
+                          alt=""
+                          className="velaBubbleAvatarImg"
+                        />
                       )}
                       <span>{b.name}</span>
                     </div>

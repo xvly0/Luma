@@ -21,7 +21,8 @@ Scarica l'ultima versione dalla pagina [**Releases**](https://github.com/xvly0/L
 | Piattaforma | File | Note |
 | :--- | :--- | :--- |
 | **Android** | `Luma-vX.Y.Z-android.apk` | APK standalone con server locale integrato |
-| **Windows** | `Luma-vX.Y.Z-windows.exe` | Eseguibile portatile singolo (nessuna installazione, nessuna DLL esterna) |
+| **Windows (Installer)** | `Luma-Setup-vX.Y.Z.exe` | Installer rapido con collegamenti Start/Desktop e disinstallazione |
+| **Windows (Portable)** | `Luma-vX.Y.Z-windows-portable.exe` | Eseguibile portatile singolo (nessuna installazione, nessuna DLL esterna) |
 
 Entrambe le piattaforme controllano automaticamente le nuove release su GitHub e si aggiornano direttamente dall'app (**Impostazioni → Dati & Backup → Aggiornamenti**).
 
