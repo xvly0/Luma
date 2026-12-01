@@ -33,8 +33,8 @@ Entrambe le piattaforme controllano automaticamente le nuove release su GitHub e
 - **Interfaccia AMOLED adattiva** — progettata per mobile e desktop con layout reattivi, animazioni fluide, ricerca per genere e anteprime trailer integrate.
 - **Player HLS avanzato** — selezione qualità, tracce audio, sottotitoli WebVTT personalizzati, ripresa automatica della visione e auto-next per le serie TV.
 - **Watch Party in tempo reale** — stanze sincronizzate via WebSocket (Cloudflare Durable Objects) con play/pause/seek condiviso, chat dal vivo, risposte, reazioni emoji e indicatore di scrittura.
-- **Libreria & Backup locale** — lista personale, preferiti, cronologia e profilo salvati localmente con esportazione/importazione JSON.
-- **Architettura locale zero-config** — backend embedded in Kotlin (Ktor) su Android e in Rust (Axum + Tauri v2) su Windows.
+- **Libreria & Sincronizzazione dispositivi** — lista personale, preferiti, cronologia e profilo sincronizzabili tra PC e Android con codice monouso cifrato end-to-end (senza account), oltre a backup JSON locale.
+- **Architettura locale zero-config** — intercettore nativo in memoria su Android (`WebViewAssetLoader`, APK ~2 MB) e backend Rust embedded (`Axum` + Tauri v2) su Windows.
 
 ---
 

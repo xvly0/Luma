@@ -26,6 +26,20 @@ import {
 import { extractRoomCode } from './utils/watchParty';
 import { clearCachedProfileAvatar, warmProfileAvatarCache } from './utils/avatarCache';
 import {
+  claimPairingCode,
+  createPairingCode,
+  isDeviceSynced,
+  performCloudSync,
+  recordContinueChange,
+  recordContinueClear,
+  recordFavoriteChange,
+  recordMyListChange,
+  recordSettingsChange,
+  unlinkSyncDevice,
+  type MergedSyncResult,
+  type SyncAppSnapshot,
+} from './utils/cloudSync';
+import {
   applySettingsToDocument,
   loadSettings,
   saveSettings,
@@ -136,7 +150,17 @@ export default function App() {
   const [partySession, setPartySession] = useState<WatchPartySession | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [syncLinked, setSyncLinked] = useState<boolean>(() => isDeviceSynced());
   const lastOfferedVersionRef = useRef<string | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncSnapshotRef = useRef<SyncAppSnapshot>({
+    myList,
+    favorites,
+    continueList,
+    episodeProgress,
+    settings,
+  });
+  syncSnapshotRef.current = { myList, favorites, continueList, episodeProgress, settings };
 
   const activeTabRef = useRef<NavTab>('home');
   const exploreGenreRef = useRef<number | null>(null);
@@ -420,9 +444,100 @@ export default function App() {
     [animateTabChange, pushRouteSnapshot]
   );
 
-  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+  const applyMergedSync = useCallback((merged: MergedSyncResult) => {
+    setMyList(setMyListAll(merged.myList));
+    setFavorites(setFavoritesAll(merged.favorites));
+    setContinueList(setContinueWatchingAll(merged.continueList));
+    setEpisodeProgress(setEpisodeProgressMap(merged.episodeProgress));
+    if (merged.settingsPatch) {
+      const patch = merged.settingsPatch;
+      setSettings((prev) => ({
+        ...prev,
+        ...patch,
+        mobileGridCols: prev.mobileGridCols,
+        fullscreenOrientation: prev.fullscreenOrientation,
+      }));
+    }
   }, []);
+
+  const getSyncSnapshot = useCallback((): SyncAppSnapshot => syncSnapshotRef.current, []);
+
+  const scheduleAutoSync = useCallback(
+    (delayMs = 2500) => {
+      if (!isDeviceSynced()) return;
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        void performCloudSync(getSyncSnapshot, applyMergedSync);
+      }, delayMs);
+    },
+    [applyMergedSync, getSyncSnapshot]
+  );
+
+  useEffect(() => {
+    if (!syncLinked) return;
+    const bootTimer = window.setTimeout(() => {
+      void performCloudSync(getSyncSnapshot, applyMergedSync);
+    }, 1200);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void performCloudSync(getSyncSnapshot, applyMergedSync);
+      }
+    };
+    const onOnline = () => {
+      void performCloudSync(getSyncSnapshot, applyMergedSync);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearTimeout(bootTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [syncLinked, getSyncSnapshot, applyMergedSync]);
+
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
+  const handleGenerateSyncCode = useCallback(async () => {
+    const res = await createPairingCode(getSyncSnapshot, applyMergedSync);
+    setSyncLinked(true);
+    return res;
+  }, [getSyncSnapshot, applyMergedSync]);
+
+  const handleClaimSyncCode = useCallback(
+    async (code: string) => {
+      await claimPairingCode(code, getSyncSnapshot, applyMergedSync);
+      setSyncLinked(true);
+    },
+    [getSyncSnapshot, applyMergedSync]
+  );
+
+  const handleUnlinkSync = useCallback(() => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    unlinkSyncDevice();
+    setSyncLinked(false);
+  }, []);
+
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      setSettings((prev) => ({ ...prev, ...patch }));
+      const syncableKeys = Object.keys(patch).filter(
+        (k) => k !== 'mobileGridCols' && k !== 'fullscreenOrientation'
+      );
+      if (syncableKeys.length > 0) {
+        recordSettingsChange();
+        scheduleAutoSync(2500);
+      }
+    },
+    [scheduleAutoSync]
+  );
 
   const openDetail = useCallback(
     (item: MediaItem) => {
@@ -599,32 +714,51 @@ export default function App() {
     [animateTabChange, pushRouteSnapshot]
   );
 
-  const handleToggleSave = useCallback((item: MediaItem) => {
-    const { list } = toggleMyListItem(item);
-    setMyList(list);
-  }, []);
+  const handleToggleSave = useCallback(
+    (item: MediaItem) => {
+      const { list, added } = toggleMyListItem(item);
+      setMyList(list);
+      recordMyListChange(item.id, added, added ? item : undefined);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
 
-  const handleToggleFavorite = useCallback((item: MediaItem) => {
-    const { list } = toggleFavoriteItem(item);
-    setFavorites(list);
-  }, []);
+  const handleToggleFavorite = useCallback(
+    (item: MediaItem) => {
+      const { list, favorite } = toggleFavoriteItem(item);
+      setFavorites(list);
+      recordFavoriteChange(item.id, favorite, favorite ? item : undefined);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
 
   const handleSaveProgress = useCallback(
     (entry: WatchProgressItem) => {
       if (!settings.saveWatchHistory) return;
-      setContinueList(saveWatchProgress(entry));
+      const nextList = saveWatchProgress(entry);
+      setContinueList(nextList);
+      const stillInList = nextList.some((x) => x.id === entry.id);
+      recordContinueChange(entry.id, stillInList, stillInList ? entry : undefined);
       if (entry.type === 'tv' && entry.episodeId && entry.duration > 0) {
         setEpisodeProgress(
           saveEpisodeProgress(entry.id, entry.episodeId, entry.currentTime, entry.duration)
         );
       }
+      scheduleAutoSync(4000);
     },
-    [settings.saveWatchHistory]
+    [settings.saveWatchHistory, scheduleAutoSync]
   );
 
-  const handleRemoveContinue = useCallback((id: number) => {
-    setContinueList(removeWatchProgress(id));
-  }, []);
+  const handleRemoveContinue = useCallback(
+    (id: number) => {
+      setContinueList(removeWatchProgress(id));
+      recordContinueChange(id, false);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync]
+  );
 
   const handleOpenPeek = useCallback((item: MediaItem) => {
     setPeekItem(item);
@@ -1074,22 +1208,44 @@ export default function App() {
               episodeProgress={episodeProgress}
               subRoute={settingsSubRoute}
               updateStatus={updateStatus}
+              syncLinked={syncLinked}
+              onGenerateSyncCode={handleGenerateSyncCode}
+              onClaimSyncCode={handleClaimSyncCode}
+              onUnlinkSync={handleUnlinkSync}
               onCheckUpdates={handleCheckUpdates}
               onOpenUpdateModal={() => setUpdateModalOpen(true)}
               onOpenSubRoute={handleOpenSettingsSubRoute}
               onBack={handleSettingsBack}
               onUpdateSettings={handleUpdateSettings}
               onClearHistory={() => {
+                recordContinueClear(continueList.map((c) => c.id));
                 setContinueList(clearContinueWatching());
                 setEpisodeProgress(clearEpisodeProgress());
+                scheduleAutoSync();
               }}
               onClearSearches={() => clearRecentSearches()}
               onImportBackup={(data) => {
-                if (data.myList) setMyList(setMyListAll(data.myList));
-                if (data.continueList) setContinueList(setContinueWatchingAll(data.continueList));
-                if (data.favorites) setFavorites(setFavoritesAll(data.favorites));
+                if (data.myList) {
+                  const saved = setMyListAll(data.myList);
+                  setMyList(saved);
+                  saved.forEach((it) => recordMyListChange(it.id, true, it));
+                }
+                if (data.continueList) {
+                  const saved = setContinueWatchingAll(data.continueList);
+                  setContinueList(saved);
+                  saved.forEach((it) => recordContinueChange(it.id, true, it));
+                }
+                if (data.favorites) {
+                  const saved = setFavoritesAll(data.favorites);
+                  setFavorites(saved);
+                  saved.forEach((it) => recordFavoriteChange(it.id, true, it));
+                }
                 if (data.episodeProgress) setEpisodeProgress(setEpisodeProgressMap(data.episodeProgress));
-                if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
+                if (data.settings) {
+                  setSettings((prev) => ({ ...prev, ...data.settings }));
+                  recordSettingsChange();
+                }
+                scheduleAutoSync();
               }}
             />
           )}

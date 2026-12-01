@@ -1,6 +1,6 @@
 [package]
 name = "luma-desktop"
-version = "1.0.2"
+version = "1.1.0"
 description = "Luma Desktop — Cinema & Serie Streaming"
 authors = ["Luma"]
 edition = "2021"

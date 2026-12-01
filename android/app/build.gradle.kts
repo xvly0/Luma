@@ -25,6 +25,7 @@ val syncWebAssets by tasks.registering(Sync::class) {
 val syncBackendSources by tasks.registering(Sync::class) {
     from(rootProject.file("../backend/src/main/kotlin")) {
         exclude("com/cineapp/Application.kt")
+        exclude("com/cineapp/routes/ApiRoutes.kt")
     }
     into(layout.buildDirectory.dir("generated/velaBackend/kotlin"))
 }
@@ -37,8 +38,8 @@ android {
         applicationId = "com.luma.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.2"
+        versionCode = 8
+        versionName = "1.1.0"
     }
 
     sourceSets {
@@ -61,7 +62,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
@@ -106,14 +112,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.0")
-
-    // Embedded Ktor CIO local server + CIO HTTP client for StreamingCommunity backend
-    implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")
-    implementation("io.ktor:ktor-server-cio-jvm:$ktorVersion")
-    implementation("io.ktor:ktor-server-content-negotiation-jvm:$ktorVersion")
-    implementation("io.ktor:ktor-server-cors-jvm:$ktorVersion")
-    implementation("io.ktor:ktor-server-status-pages-jvm:$ktorVersion")
-    implementation("io.ktor:ktor-serialization-kotlinx-json-jvm:$ktorVersion")
 
     implementation("io.ktor:ktor-client-core-jvm:$ktorVersion")
     implementation("io.ktor:ktor-client-cio-jvm:$ktorVersion")

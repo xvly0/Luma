@@ -15,8 +15,8 @@ const PEER_COLORS = [
 function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": origin || "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -66,6 +66,27 @@ function sanitizeColor(raw) {
   return "";
 }
 
+function sanitizeVaultId(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (/^[a-f0-9]{16,64}$/.test(s)) return s;
+  return "";
+}
+
+function extractBearerToken(request) {
+  const h = request.headers.get("Authorization") || "";
+  if (!h.startsWith("Bearer ")) return "";
+  const token = h.slice(7).trim();
+  return token.length >= 16 && token.length <= 128 ? token : "";
+}
+
+async function sha256Hex(input) {
+  const data = new TextEncoder().encode(String(input || ""));
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 function pickColor(seed) {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -107,6 +128,24 @@ export class WatchPartyRoom extends DurableObject {
         CREATE TABLE IF NOT EXISTS room_peers (
           peer_id TEXT PRIMARY KEY,
           first_joined_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_pair (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          sync_key TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_vault (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          auth_hash TEXT NOT NULL,
+          version INTEGER NOT NULL DEFAULT 1,
+          iv TEXT NOT NULL,
+          ciphertext TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_rl (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          window_start INTEGER NOT NULL,
+          attempts INTEGER NOT NULL
         );
       `);
       // Safe migrations for any already-initialized DO SQLite tables
@@ -262,6 +301,8 @@ export class WatchPartyRoom extends DurableObject {
   }
 
   async alarm() {
+    const now = Date.now();
+    this.ctx.storage.sql.exec("DELETE FROM sync_pair WHERE expires_at <= ?", now);
     if (this.ctx.getWebSockets().length === 0) {
       this.ctx.storage.sql.exec("DELETE FROM room_state; DELETE FROM chat_messages; DELETE FROM room_peers;");
     }
@@ -270,6 +311,162 @@ export class WatchPartyRoom extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "*";
+
+    if (request.method === "POST" && url.pathname === "/sync-rl") {
+      const now = Date.now();
+      const windowMs = 60_000;
+      const maxAttempts = 12;
+      const rows = this.ctx.storage.sql
+        .exec("SELECT window_start, attempts FROM sync_rl WHERE id = 1")
+        .toArray();
+      if (!rows.length || now - Number(rows[0].window_start) >= windowMs) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO sync_rl (id, window_start, attempts) VALUES (1, ?, 1)",
+          now
+        );
+        return jsonResponse({ allowed: true }, 200, origin);
+      }
+      const nextAttempts = Number(rows[0].attempts) + 1;
+      this.ctx.storage.sql.exec("UPDATE sync_rl SET attempts = ? WHERE id = 1", nextAttempts);
+      if (nextAttempts > maxAttempts) {
+        return jsonResponse({ allowed: false }, 429, origin);
+      }
+      return jsonResponse({ allowed: true }, 200, origin);
+    }
+
+    if (request.method === "POST" && url.pathname === "/sync-pair/init") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Payload non valido" }, 400, origin);
+      }
+      const syncKey = String(body.syncKey || "").trim();
+      if (syncKey.length < 24 || syncKey.length > 128) {
+        return jsonResponse({ error: "Chiave sync non valida" }, 400, origin);
+      }
+      const now = Date.now();
+      const expiresAt = now + 5 * 60 * 1000;
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO sync_pair (id, sync_key, expires_at) VALUES (1, ?, ?)",
+        syncKey,
+        expiresAt
+      );
+      await this.ctx.storage.setAlarm(expiresAt);
+      return jsonResponse({ ok: true, expiresAt }, 201, origin);
+    }
+
+    if (request.method === "POST" && url.pathname === "/sync-pair/claim") {
+      const now = Date.now();
+      const rows = this.ctx.storage.sql
+        .exec("SELECT sync_key, expires_at FROM sync_pair WHERE id = 1")
+        .toArray();
+      if (!rows.length) {
+        return jsonResponse({ error: "Codice non valido o già utilizzato" }, 404, origin);
+      }
+      const row = rows[0];
+      this.ctx.storage.sql.exec("DELETE FROM sync_pair");
+      await this.ctx.storage.deleteAlarm();
+      if (Number(row.expires_at) <= now) {
+        return jsonResponse({ error: "Codice scaduto" }, 404, origin);
+      }
+      return jsonResponse({ ok: true, syncKey: String(row.sync_key) }, 200, origin);
+    }
+
+    if (url.pathname === "/sync-vault") {
+      const token = extractBearerToken(request);
+      if (!token) {
+        return jsonResponse({ error: "Token mancante" }, 401, origin);
+      }
+      const authHash = await sha256Hex(token);
+
+      if (request.method === "GET") {
+        const rows = this.ctx.storage.sql
+          .exec("SELECT auth_hash, version, iv, ciphertext, updated_at FROM sync_vault WHERE id = 1")
+          .toArray();
+        if (!rows.length) {
+          return jsonResponse({ exists: false, version: 0 }, 200, origin);
+        }
+        const row = rows[0];
+        if (String(row.auth_hash) !== authHash) {
+          return jsonResponse({ error: "Non autorizzato" }, 403, origin);
+        }
+        return jsonResponse(
+          {
+            exists: true,
+            version: Number(row.version),
+            iv: String(row.iv),
+            ciphertext: String(row.ciphertext),
+            updatedAt: Number(row.updated_at),
+          },
+          200,
+          origin
+        );
+      }
+
+      if (request.method === "PUT") {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "JSON non valido" }, 400, origin);
+        }
+        const iv = String(body.iv || "").trim();
+        const ciphertext = String(body.ciphertext || "").trim();
+        const expectedVersion = Number.isInteger(body.expectedVersion) ? body.expectedVersion : 0;
+        if (!iv || iv.length > 64 || !ciphertext || ciphertext.length > 524_288) {
+          return jsonResponse({ error: "Dati sync non validi" }, 400, origin);
+        }
+
+        const now = Date.now();
+        const rows = this.ctx.storage.sql
+          .exec("SELECT auth_hash, version, iv, ciphertext, updated_at FROM sync_vault WHERE id = 1")
+          .toArray();
+
+        if (!rows.length) {
+          this.ctx.storage.sql.exec(
+            "INSERT INTO sync_vault (id, auth_hash, version, iv, ciphertext, updated_at) VALUES (1, ?, 1, ?, ?, ?)",
+            authHash,
+            iv,
+            ciphertext,
+            now
+          );
+          return jsonResponse({ ok: true, version: 1, updatedAt: now }, 200, origin);
+        }
+
+        const row = rows[0];
+        if (String(row.auth_hash) !== authHash) {
+          return jsonResponse({ error: "Non autorizzato" }, 403, origin);
+        }
+
+        const currentVersion = Number(row.version);
+        if (expectedVersion !== currentVersion) {
+          return jsonResponse(
+            {
+              conflict: true,
+              version: currentVersion,
+              iv: String(row.iv),
+              ciphertext: String(row.ciphertext),
+              updatedAt: Number(row.updated_at),
+            },
+            409,
+            origin
+          );
+        }
+
+        const nextVersion = currentVersion + 1;
+        this.ctx.storage.sql.exec(
+          "UPDATE sync_vault SET version = ?, iv = ?, ciphertext = ?, updated_at = ? WHERE id = 1",
+          nextVersion,
+          iv,
+          ciphertext,
+          now
+        );
+        return jsonResponse({ ok: true, version: nextVersion, updatedAt: now }, 200, origin);
+      }
+
+      return jsonResponse({ error: "Metodo non supportato" }, 405, origin);
+    }
 
     if (request.method === "POST" && url.pathname === "/init") {
       let body;
@@ -789,6 +986,96 @@ export default {
         { ok: true, service: "vela-watchparty", time: Date.now() },
         200,
         origin
+      );
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/sync/pair/create") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "JSON non valido" }, 400, origin);
+      }
+      const syncKey = String(body.syncKey || "").trim();
+      if (syncKey.length < 24 || syncKey.length > 128) {
+        return jsonResponse({ error: "Chiave sync non valida" }, 400, origin);
+      }
+      const code = generateRoomCode(6);
+      const stub = env.PARTY_ROOMS.getByName(`sync-pair:${code}`);
+      const res = await stub.fetch(
+        new Request("https://do.internal/sync-pair/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: JSON.stringify({ syncKey }),
+        })
+      );
+      if (!res.ok) return res;
+      const data = await res.json();
+      return jsonResponse(
+        {
+          ok: true,
+          code,
+          formattedCode: `${code.slice(0, 3)}-${code.slice(3)}`,
+          expiresAt: data.expiresAt,
+        },
+        201,
+        origin
+      );
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/sync/pair/claim") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const ipHash = (await sha256Hex(`rl:${ip}`)).slice(0, 24);
+      const rlStub = env.PARTY_ROOMS.getByName(`sync-rl:${ipHash}`);
+      const rlRes = await rlStub.fetch(
+        new Request("https://do.internal/sync-rl", {
+          method: "POST",
+          headers: { Origin: origin },
+        })
+      );
+      if (rlRes.status === 429) {
+        return jsonResponse({ error: "Troppi tentativi, riprova tra un minuto" }, 429, origin);
+      }
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "JSON non valido" }, 400, origin);
+      }
+      const code = sanitizeCode(body.code);
+      if (code.length !== 6) {
+        return jsonResponse({ error: "Inserisci un codice di 6 caratteri" }, 400, origin);
+      }
+      const stub = env.PARTY_ROOMS.getByName(`sync-pair:${code}`);
+      return stub.fetch(
+        new Request("https://do.internal/sync-pair/claim", {
+          method: "POST",
+          headers: { Origin: origin },
+        })
+      );
+    }
+
+    const syncVaultMatch = url.pathname.match(/^\/api\/sync\/vault\/([A-Za-z0-9]+)$/);
+    if (syncVaultMatch && (request.method === "GET" || request.method === "PUT")) {
+      const vaultId = sanitizeVaultId(syncVaultMatch[1]);
+      if (!vaultId) {
+        return jsonResponse({ error: "Vault ID non valido" }, 400, origin);
+      }
+      const stub = env.PARTY_ROOMS.getByName(`sync-vault:${vaultId}`);
+      const headers = new Headers();
+      headers.set("Origin", origin);
+      const auth = request.headers.get("Authorization");
+      if (auth) headers.set("Authorization", auth);
+      if (request.method === "PUT") {
+        headers.set("Content-Type", "application/json");
+      }
+      return stub.fetch(
+        new Request("https://do.internal/sync-vault", {
+          method: request.method,
+          headers,
+          body: request.method === "PUT" ? await request.text() : undefined,
+        })
       );
     }
 

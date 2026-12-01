@@ -18,6 +18,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -29,21 +30,14 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.webkit.WebViewAssetLoader
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var assetLoader: WebViewAssetLoader
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -53,8 +47,6 @@ class MainActivity : AppCompatActivity() {
     private var isCustomFullscreen = false
     @Volatile
     private var preferredFullscreenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val filePickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -84,6 +76,11 @@ class MainActivity : AppCompatActivity() {
         val insetsCtrl = WindowCompat.getInsetsController(window, window.decorView)
         insetsCtrl.isAppearanceLightStatusBars = false
         insetsCtrl.isAppearanceLightNavigationBars = false
+
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(LumaApiInterceptor.APP_HOST)
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#090A0D"))
@@ -122,13 +119,36 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(VelaAndroidBridge(), "VelaAndroid")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val req = request ?: return null
+                val url = req.url ?: return null
+                if (url.host != LumaApiInterceptor.APP_HOST) return null
+
+                val path = url.path.orEmpty()
+                if (path.startsWith("/api/")) {
+                    return LumaApiInterceptor.handle(applicationContext, req)
+                }
+
+                val assetSubPath = if (path.isEmpty() || path == "/") "/index.html" else path
+                val direct = assetLoader.shouldInterceptRequest(
+                    Uri.parse("${LumaApiInterceptor.APP_ORIGIN}/web$assetSubPath")
+                )
+                if (direct != null) return direct
+
+                return assetLoader.shouldInterceptRequest(
+                    Uri.parse("${LumaApiInterceptor.APP_ORIGIN}/web/index.html")
+                )
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url ?: return false
-                val host = url.host ?: ""
-                if (host == VelaLocalServer.HOST || host == "localhost") {
+                if (url.host == LumaApiInterceptor.APP_HOST) {
                     return false
                 }
                 return try {
@@ -227,30 +247,23 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                VelaLocalServer.ensureStarted(applicationContext)
-                waitUntilLocalServerReady()
-            }
-            val startUrl = buildInitialUrl(intent)
-            webView.loadUrl(startUrl)
-        }
+        webView.loadUrl(buildInitialUrl(intent))
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val party = extractPartyCodeFromIntent(intent)
         if (!party.isNullOrBlank()) {
-            webView.loadUrl("${VelaLocalServer.baseUrl()}?party=$party")
+            webView.loadUrl("${LumaApiInterceptor.APP_ORIGIN}/?party=$party")
         }
     }
 
     private fun buildInitialUrl(intent: Intent?): String {
         val party = extractPartyCodeFromIntent(intent)
         return if (!party.isNullOrBlank()) {
-            "${VelaLocalServer.baseUrl()}?party=$party"
+            "${LumaApiInterceptor.APP_ORIGIN}/?party=$party"
         } else {
-            VelaLocalServer.baseUrl()
+            "${LumaApiInterceptor.APP_ORIGIN}/"
         }
     }
 
@@ -298,21 +311,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun waitUntilLocalServerReady() {
-        repeat(40) {
-            try {
-                Socket().use { s ->
-                    s.connect(InetSocketAddress(VelaLocalServer.HOST, VelaLocalServer.PORT), 120)
-                    return
-                }
-            } catch (_: Exception) {
-                delay(40)
-            }
-        }
-    }
-
     override fun onDestroy() {
-        scope.cancel()
         webView.destroy()
         super.onDestroy()
     }

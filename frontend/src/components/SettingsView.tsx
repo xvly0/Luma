@@ -5,8 +5,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
   Download,
+  Link2,
+  Loader2,
   Palette,
   Pipette,
   PlayCircle,
@@ -14,6 +17,7 @@ import {
   RotateCcw,
   Shuffle,
   Trash2,
+  Unlink,
   Upload,
   User,
   Users,
@@ -49,6 +53,10 @@ interface SettingsViewProps {
   episodeProgress: EpisodeProgressMap;
   subRoute: SettingsSubRoute;
   updateStatus?: UpdateStatus | null;
+  syncLinked?: boolean;
+  onGenerateSyncCode?: () => Promise<{ code: string; formattedCode: string; expiresAt: number }>;
+  onClaimSyncCode?: (code: string) => Promise<void>;
+  onUnlinkSync?: () => void;
   onCheckUpdates?: () => void;
   onOpenUpdateModal?: () => void;
   onOpenSubRoute: (route: Exclude<SettingsSubRoute, null>) => void;
@@ -146,6 +154,10 @@ export function SettingsView({
   episodeProgress,
   subRoute,
   updateStatus = null,
+  syncLinked = false,
+  onGenerateSyncCode,
+  onClaimSyncCode,
+  onUnlinkSync,
   onCheckUpdates,
   onOpenUpdateModal,
   onOpenSubRoute,
@@ -162,6 +174,12 @@ export function SettingsView({
   const [recentCount, setRecentCount] = useState(() => getRecentSearches().length);
   const [toast, setToast] = useState('');
   const [nameColorOpen, setNameColorOpen] = useState(false);
+  const [pairCodeData, setPairCodeData] = useState<{ formattedCode: string; expiresAt: number } | null>(null);
+  const [pairCountdownSec, setPairCountdownSec] = useState(0);
+  const [pairBusy, setPairBusy] = useState(false);
+  const [claimInput, setClaimInput] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const cachedProfileAvatar = useCachedAvatarSrc(settings.profileAvatar);
   const matchedNamePreset = NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor);
   const isCustomNameColor = Boolean(settings.profileNameColor && !matchedNamePreset);
@@ -187,8 +205,74 @@ export function SettingsView({
 
   useEffect(() => {
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-    if (subRoute !== 'profile') setNameColorOpen(false);
+    if (subRoute !== 'profile') {
+      setNameColorOpen(false);
+      setSyncError('');
+    }
   }, [subRoute]);
+
+  useEffect(() => {
+    if (!pairCodeData) {
+      setPairCountdownSec(0);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((pairCodeData.expiresAt - Date.now()) / 1000));
+      setPairCountdownSec(left);
+      if (left <= 0) {
+        setPairCodeData(null);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [pairCodeData]);
+
+  const handleGenerateCodeClick = async () => {
+    if (!onGenerateSyncCode || pairBusy) return;
+    setSyncError('');
+    setPairBusy(true);
+    try {
+      const res = await onGenerateSyncCode();
+      setPairCodeData({ formattedCode: res.formattedCode, expiresAt: res.expiresAt });
+    } catch (err: unknown) {
+      setSyncError(err instanceof Error ? err.message : 'Errore nella generazione del codice');
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const handleCopySyncCode = async () => {
+    if (!pairCodeData) return;
+    try {
+      await navigator.clipboard.writeText(pairCodeData.formattedCode);
+      showToast('Codice copiato');
+    } catch {
+      showToast(pairCodeData.formattedCode);
+    }
+  };
+
+  const handleClaimCodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onClaimSyncCode || claimBusy) return;
+    const cleaned = claimInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleaned.length !== 6) {
+      setSyncError('Inserisci un codice di 6 caratteri (es. K7M-4QP)');
+      return;
+    }
+    setSyncError('');
+    setClaimBusy(true);
+    try {
+      await onClaimSyncCode(cleaned);
+      setClaimInput('');
+      setPairCodeData(null);
+      showToast('Dispositivo collegato e sincronizzato');
+    } catch (err: unknown) {
+      setSyncError(err instanceof Error ? err.message : 'Codice non valido o scaduto');
+    } finally {
+      setClaimBusy(false);
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -826,6 +910,136 @@ export function SettingsView({
                     </p>
                   </div>
                 </div>
+
+                {onGenerateSyncCode && onClaimSyncCode && (
+                  <>
+                    <div className="settingsEyebrow">Sincronizzazione dispositivi</div>
+                    <div className="settingsCard">
+                      <div className="syncCardBlock">
+                        {syncLinked ? (
+                          <div className="syncStatusRow">
+                            <span className="syncStatusDot" aria-hidden="true" />
+                            <div className="syncStatusCopy">
+                              <span className="syncStatusTitle">Sincronizzazione attiva</span>
+                              <span className="syncStatusSub">
+                                Profilo, liste e avanzamenti si aggiornano automaticamente tra i tuoi dispositivi.
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="syncStatusCopy">
+                            <span className="syncStatusTitle">Collega PC e Android</span>
+                            <span className="syncStatusSub">
+                              Sincronizza profilo, liste e riproduzione senza account con un codice monouso cifrato end-to-end.
+                            </span>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className="syncPrimaryBtn tapScaleBtn"
+                          disabled={pairBusy}
+                          onClick={handleGenerateCodeClick}
+                        >
+                          {pairBusy ? (
+                            <Loader2 size={16} className="spinSlow" />
+                          ) : (
+                            <Link2 size={16} strokeWidth={2.2} />
+                          )}
+                          <span>
+                            {pairBusy
+                              ? 'Generazione codice…'
+                              : syncLinked
+                                ? 'Collega un altro dispositivo'
+                                : 'Genera codice di collegamento'}
+                          </span>
+                        </button>
+
+                        <AnimatePresence initial={false}>
+                          {pairCodeData && (
+                            <motion.div
+                              key="sync-code-box"
+                              className="syncCodeBox"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                            >
+                              <div className="syncCodeBoxInner">
+                                <div className="syncCodeTop">
+                                  <span className="syncCodeValue">{pairCodeData.formattedCode}</span>
+                                  <button
+                                    type="button"
+                                    className="syncCopyBtn tapScaleBtn"
+                                    onClick={handleCopySyncCode}
+                                  >
+                                    <Copy size={13.5} />
+                                    <span>Copia</span>
+                                  </button>
+                                </div>
+                                <span className="syncCodeMeta">
+                                  Inseriscilo sull&apos;altro dispositivo · Scade tra{' '}
+                                  {Math.floor(pairCountdownSec / 60)}:
+                                  {String(pairCountdownSec % 60).padStart(2, '0')}
+                                </span>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+
+                        {!syncLinked && (
+                          <>
+                            <div className="settingsDivider" style={{ margin: '4px 0' }} />
+                            <form className="syncClaimBlock" onSubmit={handleClaimCodeSubmit}>
+                              <span className="profileFieldLabel">Hai già un codice?</span>
+                              <div className="syncClaimRow">
+                                <input
+                                  type="text"
+                                  className="partyInput syncClaimInput"
+                                  placeholder="Es. K7M-4QP"
+                                  maxLength={7}
+                                  value={claimInput}
+                                  onChange={(e) => {
+                                    setSyncError('');
+                                    setClaimInput(e.target.value.toUpperCase());
+                                  }}
+                                  autoCapitalize="characters"
+                                  autoCorrect="off"
+                                  spellCheck={false}
+                                />
+                                <button
+                                  type="submit"
+                                  className="syncClaimBtn tapScaleBtn"
+                                  disabled={claimBusy || claimInput.replace(/[^A-Z0-9]/gi, '').length < 6}
+                                >
+                                  {claimBusy ? <Loader2 size={15} className="spinSlow" /> : 'Collega'}
+                                </button>
+                              </div>
+                            </form>
+                          </>
+                        )}
+
+                        {syncError && <p className="syncErrorText">{syncError}</p>}
+
+                        {syncLinked && onUnlinkSync && (
+                          <button
+                            type="button"
+                            className="syncUnlinkBtn tapScaleBtn"
+                            onClick={() => {
+                              setPairCodeData(null);
+                              setSyncError('');
+                              onUnlinkSync();
+                              showToast('Dispositivo scollegato');
+                            }}
+                          >
+                            <Unlink size={14} />
+                            <span>Scollega questo dispositivo</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
               </motion.div>
             )}
 
