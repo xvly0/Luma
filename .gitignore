@@ -1,0 +1,38 @@
+# Dependencies & build outputs
+node_modules/
+frontend/dist/
+backend/build/
+backend/.gradle/
+backend/.kotlin/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/src/main/assets/web/
+android/local.properties
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/release/
+watchparty-worker/.wrangler/
+releases/
+
+# Compiled binaries & signing keys
+*.apk
+*.aab
+*.exe
+*.exe.old
+*.exe.new
+*.dll
+*.keystore
+*.jks
+!desktop/src-tauri/vendor/**/*.dll
+
+# Local dev & OS files
+serve_preview.py
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+*.log
+.DS_Store
+Thumbs.db

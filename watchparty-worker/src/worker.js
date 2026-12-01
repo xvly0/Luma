@@ -1,0 +1,840 @@
+import { DurableObject } from "cloudflare:workers";
+
+const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PEER_COLORS = [
+  "#ff6b6b",
+  "#4ecdc4",
+  "#ffd166",
+  "#a78bfa",
+  "#60a5fa",
+  "#f472b6",
+  "#34d399",
+  "#fb923c",
+];
+
+function corsHeaders(origin) {
+  return {
+    "Access-Control-Allow-Origin": origin || "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+  };
+}
+
+function jsonResponse(data, status = 200, origin = "*") {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...corsHeaders(origin),
+    },
+  });
+}
+
+function generateRoomCode(length = 5) {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function sanitizeCode(raw) {
+  return String(raw || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+}
+
+function sanitizeName(raw) {
+  const cleaned = String(raw || "").trim().replace(/\s+/g, " ").slice(0, 22);
+  return cleaned || "Ospite";
+}
+
+function sanitizeAvatar(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 320) return "";
+  if (s.startsWith("https://")) return s;
+  return "";
+}
+
+function pickColor(seed) {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return PEER_COLORS[hash % PEER_COLORS.length];
+}
+
+export class WatchPartyRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS room_state (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          code TEXT NOT NULL,
+          host_id TEXT NOT NULL,
+          allow_all_controls INTEGER NOT NULL DEFAULT 0,
+          media_json TEXT NOT NULL,
+          playing INTEGER NOT NULL DEFAULT 0,
+          position REAL NOT NULL DEFAULT 0,
+          playback_rate REAL NOT NULL DEFAULT 1,
+          updated_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          id TEXT PRIMARY KEY,
+          peer_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          avatar TEXT NOT NULL DEFAULT '',
+          text TEXT NOT NULL,
+          is_system INTEGER NOT NULL DEFAULT 0,
+          reply_json TEXT,
+          reactions_json TEXT NOT NULL DEFAULT '{}',
+          seen_json TEXT NOT NULL DEFAULT '[]',
+          ts INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS room_peers (
+          peer_id TEXT PRIMARY KEY,
+          first_joined_at INTEGER NOT NULL
+        );
+      `);
+      // Safe migrations for any already-initialized DO SQLite tables
+      try {
+        this.ctx.storage.sql.exec("ALTER TABLE chat_messages ADD COLUMN reply_json TEXT");
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE chat_messages ADD COLUMN reactions_json TEXT NOT NULL DEFAULT '{}'"
+        );
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE chat_messages ADD COLUMN seen_json TEXT NOT NULL DEFAULT '[]'"
+        );
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE chat_messages ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"
+        );
+      } catch {
+        // column already exists
+      }
+      // Handle keepalive pings at the Cloudflare edge without waking the DO from hibernation
+      this.ctx.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair("ping", "pong")
+      );
+    });
+  }
+
+  getRoomRow() {
+    const rows = this.ctx.storage.sql
+      .exec("SELECT * FROM room_state WHERE id = 1")
+      .toArray();
+    if (!rows.length) return null;
+    const r = rows[0];
+    let media = null;
+    try {
+      media = JSON.parse(r.media_json);
+    } catch {
+      media = null;
+    }
+    return {
+      code: r.code,
+      hostId: r.host_id,
+      allowAllControls: Boolean(r.allow_all_controls),
+      media,
+      playing: Boolean(r.playing),
+      position: Number(r.position) || 0,
+      playbackRate: Number(r.playback_rate) || 1,
+      updatedAt: Number(r.updated_at) || Date.now(),
+      createdAt: Number(r.created_at) || Date.now(),
+    };
+  }
+
+  getChatHistory() {
+    const rows = this.ctx.storage.sql
+      .exec(
+        "SELECT id, peer_id, name, color, avatar, text, is_system, reply_json, reactions_json, seen_json, ts FROM chat_messages ORDER BY ts DESC LIMIT 50"
+      )
+      .toArray();
+    return rows.reverse().map((m) => {
+      let replyTo = undefined;
+      let reactions = {};
+      let seenBy = [];
+      try {
+        if (m.reply_json) replyTo = JSON.parse(m.reply_json);
+      } catch {
+        replyTo = undefined;
+      }
+      try {
+        if (m.reactions_json) reactions = JSON.parse(m.reactions_json);
+      } catch {
+        reactions = {};
+      }
+      try {
+        if (m.seen_json) {
+          const parsed = JSON.parse(m.seen_json);
+          if (Array.isArray(parsed)) seenBy = parsed;
+        }
+      } catch {
+        seenBy = [];
+      }
+      return {
+        id: m.id,
+        peerId: m.peer_id,
+        name: m.name,
+        color: m.color,
+        avatar: m.avatar || "",
+        text: m.text,
+        system: Boolean(m.is_system),
+        replyTo,
+        reactions,
+        seenBy,
+        ts: Number(m.ts),
+      };
+    });
+  }
+
+  appendChat(msg) {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO chat_messages (id, peer_id, name, color, avatar, text, is_system, reply_json, reactions_json, seen_json, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      msg.id,
+      msg.peerId,
+      msg.name,
+      msg.color,
+      msg.avatar || "",
+      msg.text,
+      msg.system ? 1 : 0,
+      msg.replyTo ? JSON.stringify(msg.replyTo) : null,
+      JSON.stringify(msg.reactions || {}),
+      JSON.stringify(Array.isArray(msg.seenBy) ? msg.seenBy : []),
+      msg.ts
+    );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM chat_messages WHERE id NOT IN (SELECT id FROM chat_messages ORDER BY ts DESC LIMIT 50)"
+    );
+  }
+
+  getMembers(hostId) {
+    const map = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment();
+      if (!att || !att.peerId) continue;
+      map.set(att.peerId, {
+        peerId: att.peerId,
+        name: att.name,
+        color: att.color,
+        avatar: att.avatar || "",
+        joinedAt: att.joinedAt,
+        isHost: att.peerId === hostId,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => a.joinedAt - b.joinedAt);
+  }
+
+  broadcast(payload, excludeWs = null) {
+    const encoded = JSON.stringify(payload);
+    for (const client of this.ctx.getWebSockets()) {
+      if (client === excludeWs) continue;
+      try {
+        client.send(encoded);
+      } catch {
+        // ignore broken socket
+      }
+    }
+  }
+
+  async alarm() {
+    if (this.ctx.getWebSockets().length === 0) {
+      this.ctx.storage.sql.exec("DELETE FROM room_state; DELETE FROM chat_messages; DELETE FROM room_peers;");
+    }
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") || "*";
+
+    if (request.method === "POST" && url.pathname === "/init") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Payload non valido" }, 400, origin);
+      }
+
+      const code = sanitizeCode(body.code);
+      const hostId = String(body.hostId || crypto.randomUUID()).slice(0, 64);
+      const allowAllControls = Boolean(body.allowAllControls);
+      const media = body.media;
+      const initialPosition =
+        Number.isFinite(body.initialPosition) && body.initialPosition >= 0
+          ? Number(body.initialPosition)
+          : 0;
+
+      if (!code || !media || !media.titleId || !media.titleName) {
+        return jsonResponse({ error: "Dati stanza incompleti" }, 400, origin);
+      }
+
+      const now = Date.now();
+      this.ctx.storage.sql.exec("DELETE FROM chat_messages; DELETE FROM room_peers;");
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO room_state
+         (id, code, host_id, allow_all_controls, media_json, playing, position, playback_rate, updated_at, created_at)
+         VALUES (1, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
+        code,
+        hostId,
+        allowAllControls ? 1 : 0,
+        JSON.stringify(media),
+        initialPosition,
+        now,
+        now
+      );
+
+      await this.ctx.storage.setAlarm(now + 4 * 60 * 60 * 1000);
+
+      const room = this.getRoomRow();
+      return jsonResponse({ ok: true, code, hostId, room }, 201, origin);
+    }
+
+    if (request.method === "GET" && url.pathname === "/info") {
+      const room = this.getRoomRow();
+      if (!room) {
+        return jsonResponse({ exists: false, error: "Stanza non trovata o scaduta" }, 404, origin);
+      }
+      const members = this.getMembers(room.hostId);
+      return jsonResponse(
+        {
+          exists: true,
+          room,
+          membersCount: members.length,
+          serverTime: Date.now(),
+        },
+        200,
+        origin
+      );
+    }
+
+    if (url.pathname === "/ws") {
+      if (request.headers.get("Upgrade") !== "websocket") {
+        return new Response("Expected WebSocket", { status: 426 });
+      }
+
+      const room = this.getRoomRow();
+      if (!room) {
+        return jsonResponse({ error: "Stanza non trovata" }, 404, origin);
+      }
+
+      const peerId = String(url.searchParams.get("peerId") || crypto.randomUUID()).slice(0, 64);
+      const name = sanitizeName(url.searchParams.get("name"));
+      const avatar = sanitizeAvatar(url.searchParams.get("avatar"));
+      const color = pickColor(peerId + name);
+      const now = Date.now();
+
+      let hadExistingSocket = false;
+      for (const existing of this.ctx.getWebSockets()) {
+        const att = existing.deserializeAttachment();
+        if (att && att.peerId === peerId) {
+          hadExistingSocket = true;
+          try {
+            existing.close(1000, "reconnected");
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const visitedRows = this.ctx.storage.sql
+        .exec("SELECT 1 FROM room_peers WHERE peer_id = ? LIMIT 1", peerId)
+        .toArray();
+      const hasVisited = visitedRows.length > 0;
+      const isReconnect =
+        hasVisited || hadExistingSocket || url.searchParams.get("reconnect") === "1";
+
+      if (!hasVisited) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO room_peers (peer_id, first_joined_at) VALUES (?, ?)",
+          peerId,
+          now
+        );
+      }
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ peerId, name, color, avatar, joinedAt: now });
+
+      await this.ctx.storage.deleteAlarm();
+
+      let currentHostId = room.hostId;
+      const members = this.getMembers(currentHostId);
+      const hostConnected = members.some((m) => m.peerId === currentHostId);
+      if (!hostConnected && members.length === 1 && now - room.createdAt > 15_000) {
+        currentHostId = peerId;
+        this.ctx.storage.sql.exec("UPDATE room_state SET host_id = ? WHERE id = 1", currentHostId);
+        room.hostId = currentHostId;
+      }
+
+      const updatedMembers = this.getMembers(currentHostId);
+
+      // Avoid redundant initial self-join message when the creator opens a brand-new room alone;
+      // on any reconnect, clearly announce "si è riconnesso" instead of "si è unito alla stanza".
+      const shouldAnnounce =
+        isReconnect || !(peerId === room.hostId && updatedMembers.length === 1);
+      let joinMsg = null;
+      if (shouldAnnounce) {
+        joinMsg = {
+          id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          peerId: "system",
+          name: "Sistema",
+          color: "#9ca3af",
+          text: isReconnect ? `${name} si è riconnesso` : `${name} si è unito alla stanza`,
+          system: true,
+          reactions: {},
+          seenBy: [],
+          ts: now,
+        };
+        this.appendChat(joinMsg);
+      }
+
+      const chat = this.getChatHistory();
+
+      server.send(
+        JSON.stringify({
+          type: "room_state",
+          code: room.code,
+          hostId: currentHostId,
+          allowAllControls: room.allowAllControls,
+          media: room.media,
+          playing: room.playing,
+          position: room.position,
+          playbackRate: room.playbackRate,
+          updatedAt: room.updatedAt,
+          serverTime: Date.now(),
+          members: updatedMembers,
+          chat,
+        })
+      );
+
+      this.broadcast({ type: "members", hostId: currentHostId, members: updatedMembers }, server);
+      if (joinMsg) {
+        this.broadcast({ type: "chat", message: joinMsg }, server);
+      }
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return new Response("Not found", { status: 404 });
+  }
+
+  async webSocketMessage(ws, rawMessage) {
+    if (typeof rawMessage !== "string") return;
+    if (rawMessage === "ping") {
+      ws.send("pong");
+      return;
+    }
+
+    let msg;
+    try {
+      msg = JSON.parse(rawMessage);
+    } catch {
+      return;
+    }
+
+    const att = ws.deserializeAttachment();
+    if (!att || !att.peerId) return;
+
+    const room = this.getRoomRow();
+    if (!room) return;
+
+    const now = Date.now();
+
+    if (msg.type === "sync") {
+      const canControl = att.peerId === room.hostId || room.allowAllControls;
+      if (!canControl) {
+        ws.send(
+          JSON.stringify({
+            type: "permission_denied",
+            message: "Solo l'host può controllare la riproduzione",
+          })
+        );
+        ws.send(
+          JSON.stringify({
+            type: "sync",
+            action: "resync",
+            playing: room.playing,
+            position: room.position,
+            playbackRate: room.playbackRate,
+            updatedAt: room.updatedAt,
+            serverTime: now,
+            byPeerId: room.hostId,
+            byName: "Host",
+            media: room.media,
+          })
+        );
+        return;
+      }
+
+      const action = String(msg.action || "seek");
+      const playing = Boolean(msg.playing);
+      const position =
+        Number.isFinite(msg.position) && msg.position >= 0 ? Number(msg.position) : room.position;
+      const playbackRate =
+        Number.isFinite(msg.playbackRate) && msg.playbackRate >= 0.25 && msg.playbackRate <= 4
+          ? Number(msg.playbackRate)
+          : room.playbackRate;
+      const nextMedia =
+        action === "episode" && msg.media && msg.media.titleId ? msg.media : room.media;
+
+      this.ctx.storage.sql.exec(
+        `UPDATE room_state
+         SET playing = ?, position = ?, playback_rate = ?, media_json = ?, updated_at = ?
+         WHERE id = 1`,
+        playing ? 1 : 0,
+        position,
+        playbackRate,
+        JSON.stringify(nextMedia),
+        now
+      );
+
+      this.broadcast(
+        {
+          type: "sync",
+          action,
+          playing,
+          position,
+          playbackRate,
+          updatedAt: now,
+          serverTime: now,
+          byPeerId: att.peerId,
+          byName: att.name,
+          media: nextMedia,
+        },
+        ws
+      );
+
+      if (action === "episode" && nextMedia?.episode?.number) {
+        const epMsg = {
+          id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          peerId: "system",
+          name: "Sistema",
+          color: "#9ca3af",
+          text: `${att.name} ha avviato Ep. ${nextMedia.episode.number}`,
+          system: true,
+          reactions: {},
+          ts: now,
+        };
+        this.appendChat(epMsg);
+        this.broadcast({ type: "chat", message: epMsg });
+      }
+      return;
+    }
+
+    if (msg.type === "chat") {
+      const text = String(msg.text || "").trim().slice(0, 320);
+      if (!text) return;
+      let replyTo = undefined;
+      if (msg.replyTo && typeof msg.replyTo === "object" && msg.replyTo.id) {
+        replyTo = {
+          id: String(msg.replyTo.id).slice(0, 64),
+          name: sanitizeName(msg.replyTo.name),
+          text: String(msg.replyTo.text || "").trim().slice(0, 140),
+        };
+      }
+      const chatMsg = {
+        id: `msg-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        peerId: att.peerId,
+        name: att.name,
+        color: att.color,
+        avatar: att.avatar || "",
+        text,
+        system: false,
+        replyTo,
+        reactions: {},
+        seenBy: [att.peerId],
+        ts: now,
+      };
+      this.appendChat(chatMsg);
+      this.broadcast({ type: "chat", message: chatMsg });
+      return;
+    }
+
+    if (msg.type === "seen") {
+      const rawIds = Array.isArray(msg.msgIds) ? msg.msgIds : [];
+      if (!rawIds.length) return;
+      const uniqueIds = Array.from(
+        new Set(rawIds.map((x) => String(x || "").slice(0, 64)).filter(Boolean))
+      ).slice(0, 50);
+      if (!uniqueIds.length) return;
+
+      const updates = [];
+      for (const msgId of uniqueIds) {
+        const rows = this.ctx.storage.sql
+          .exec(
+            "SELECT peer_id, is_system, seen_json FROM chat_messages WHERE id = ?",
+            msgId
+          )
+          .toArray();
+        if (!rows.length) continue;
+        const row = rows[0];
+        if (row.is_system || row.peer_id === att.peerId) continue;
+
+        let seenBy = [];
+        try {
+          const parsed = JSON.parse(row.seen_json || "[]");
+          if (Array.isArray(parsed)) seenBy = parsed;
+        } catch {
+          seenBy = [];
+        }
+        if (!seenBy.includes(att.peerId)) {
+          seenBy.push(att.peerId);
+          this.ctx.storage.sql.exec(
+            "UPDATE chat_messages SET seen_json = ? WHERE id = ?",
+            JSON.stringify(seenBy),
+            msgId
+          );
+          updates.push({ msgId, seenBy });
+        }
+      }
+
+      if (updates.length > 0) {
+        this.broadcast({ type: "seen_update", updates });
+      }
+      return;
+    }
+
+    if (msg.type === "react") {
+      const msgId = String(msg.msgId || "").slice(0, 64);
+      const emoji = String(msg.emoji || "").trim().slice(0, 12);
+      if (!msgId || !emoji) return;
+
+      const rows = this.ctx.storage.sql
+        .exec("SELECT reactions_json FROM chat_messages WHERE id = ?", msgId)
+        .toArray();
+      if (!rows.length) return;
+
+      let reactions = {};
+      try {
+        reactions = JSON.parse(rows[0].reactions_json || "{}") || {};
+      } catch {
+        reactions = {};
+      }
+
+      const list = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+      const existsIdx = list.indexOf(att.peerId);
+      if (existsIdx >= 0) {
+        list.splice(existsIdx, 1);
+      } else {
+        list.push(att.peerId);
+      }
+      if (list.length > 0) {
+        reactions[emoji] = list;
+      } else {
+        delete reactions[emoji];
+      }
+
+      this.ctx.storage.sql.exec(
+        "UPDATE chat_messages SET reactions_json = ? WHERE id = ?",
+        JSON.stringify(reactions),
+        msgId
+      );
+
+      this.broadcast({
+        type: "reaction",
+        msgId,
+        reactions,
+      });
+      return;
+    }
+
+    if (msg.type === "typing") {
+      this.broadcast(
+        {
+          type: "typing",
+          peerId: att.peerId,
+          name: att.name,
+          color: att.color,
+          isTyping: Boolean(msg.isTyping),
+        },
+        ws
+      );
+      return;
+    }
+
+    if (msg.type === "set_permissions") {
+      if (att.peerId !== room.hostId) return;
+      const allowAll = Boolean(msg.allowAllControls);
+      this.ctx.storage.sql.exec(
+        "UPDATE room_state SET allow_all_controls = ? WHERE id = 1",
+        allowAll ? 1 : 0
+      );
+      this.broadcast({
+        type: "permissions",
+        allowAllControls: allowAll,
+        hostId: room.hostId,
+      });
+      const permMsg = {
+        id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        peerId: "system",
+        name: "Sistema",
+        color: "#9ca3af",
+        text: allowAll
+          ? `${att.name} ha abilitato i controlli per tutti`
+          : `${att.name} ha riservato i controlli all'host`,
+        system: true,
+        reactions: {},
+        ts: now,
+      };
+      this.appendChat(permMsg);
+      this.broadcast({ type: "chat", message: permMsg });
+    }
+  }
+
+  async handleDisconnect(ws) {
+    const att = ws.deserializeAttachment();
+    if (!att || !att.peerId) return;
+
+    const room = this.getRoomRow();
+    if (!room) return;
+
+    const remaining = this.getMembers(room.hostId).filter((m) => m.peerId !== att.peerId);
+    const now = Date.now();
+
+    if (remaining.length === 0) {
+      await this.ctx.storage.setAlarm(now + 2 * 60 * 60 * 1000);
+      return;
+    }
+
+    let nextHostId = room.hostId;
+    if (att.peerId === room.hostId) {
+      nextHostId = remaining[0].peerId;
+      this.ctx.storage.sql.exec("UPDATE room_state SET host_id = ? WHERE id = 1", nextHostId);
+    }
+
+    const updatedMembers = remaining.map((m) => ({
+      ...m,
+      isHost: m.peerId === nextHostId,
+    }));
+
+    this.broadcast({ type: "members", hostId: nextHostId, members: updatedMembers }, ws);
+    this.broadcast({ type: "typing", peerId: att.peerId, name: att.name, isTyping: false }, ws);
+
+    const leaveMsg = {
+      id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      peerId: "system",
+      name: "Sistema",
+      color: "#9ca3af",
+      text:
+        nextHostId !== room.hostId
+          ? `${att.name} ha lasciato la stanza · ${remaining[0].name} è ora l'host`
+          : `${att.name} ha lasciato la stanza`,
+      system: true,
+      reactions: {},
+      ts: now,
+    };
+    this.appendChat(leaveMsg);
+    this.broadcast({ type: "chat", message: leaveMsg }, ws);
+  }
+
+  async webSocketClose(ws, code, reason) {
+    if (reason !== "reconnected") {
+      await this.handleDisconnect(ws);
+    }
+    if (
+      code >= 1000 &&
+      code < 5000 &&
+      ![1004, 1005, 1006, 1015].includes(code)
+    ) {
+      try {
+        ws.close(code, reason);
+      } catch {
+        // already closed
+      }
+    }
+  }
+
+  async webSocketError(ws) {
+    await this.handleDisconnect(ws);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") || "*";
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
+
+    if (url.pathname === "/health" || url.pathname === "/") {
+      return jsonResponse(
+        { ok: true, service: "vela-watchparty", time: Date.now() },
+        200,
+        origin
+      );
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/rooms") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "JSON non valido" }, 400, origin);
+      }
+
+      const code = generateRoomCode(5);
+      const stub = env.PARTY_ROOMS.getByName(code);
+      return stub.fetch(
+        new Request("https://do.internal/init", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: origin,
+          },
+          body: JSON.stringify({ ...body, code }),
+        })
+      );
+    }
+
+    const infoMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);
+    if (request.method === "GET" && infoMatch) {
+      const code = sanitizeCode(infoMatch[1]);
+      if (code.length < 4) {
+        return jsonResponse({ exists: false, error: "Codice non valido" }, 400, origin);
+      }
+      const stub = env.PARTY_ROOMS.getByName(code);
+      return stub.fetch(
+        new Request("https://do.internal/info", {
+          method: "GET",
+          headers: { Origin: origin },
+        })
+      );
+    }
+
+    const wsMatch = url.pathname.match(/^\/ws\/room\/([A-Za-z0-9]+)$/);
+    if (wsMatch) {
+      const code = sanitizeCode(wsMatch[1]);
+      if (code.length < 4) {
+        return jsonResponse({ error: "Codice stanza non valido" }, 400, origin);
+      }
+      const stub = env.PARTY_ROOMS.getByName(code);
+      const forwardUrl = new URL("https://do.internal/ws");
+      forwardUrl.search = url.search;
+      return stub.fetch(new Request(forwardUrl.toString(), request));
+    }
+
+    return jsonResponse({ error: "Not found" }, 404, origin);
+  },
+};

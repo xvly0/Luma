@@ -1,0 +1,393 @@
+package com.vela.app
+
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var webView: WebView
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private var lastSafeTopDp = 0
+    private var lastSafeBottomDp = 0
+    private var isCustomFullscreen = false
+    @Volatile
+    private var preferredFullscreenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val filePickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            val cb = filePathCallback
+            filePathCallback = null
+            cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        }
+
+    private val installPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val updater = VelaUpdater.getInstance(this)
+            if (updater.canInstall()) {
+                updater.installAsync()
+            }
+        }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        val insetsCtrl = WindowCompat.getInsetsController(window, window.decorView)
+        insetsCtrl.isAppearanceLightStatusBars = false
+        insetsCtrl.isAppearanceLightNavigationBars = false
+
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#090A0D"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#090A0D"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+        }
+
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = true
+        settings.allowContentAccess = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+
+        webView.addJavascriptInterface(VelaAndroidBridge(), "VelaAndroid")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url ?: return false
+                val host = url.host ?: ""
+                if (host == VelaLocalServer.HOST || host == "localhost") {
+                    return false
+                }
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectSafeAreaCss()
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                isCustomFullscreen = true
+
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                rootContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                webView.visibility = View.INVISIBLE
+                setSystemBarsHidden(true)
+                requestedOrientation = preferredFullscreenOrientation
+                injectSafeAreaCss()
+            }
+
+            override fun onHideCustomView() {
+                exitCustomFullscreen()
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                return try {
+                    filePickerLauncher.launch(arrayOf("application/json", "*/*"))
+                    true
+                } catch (_: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    false
+                }
+            }
+        }
+
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            lastSafeTopDp = Math.round(sys.top / density)
+            lastSafeBottomDp = if (ime.bottom > 0) 0 else Math.round(sys.bottom / density)
+            injectSafeAreaCss()
+            insets
+        }
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (isCustomFullscreen) {
+                        exitCustomFullscreen()
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        )
+
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                VelaLocalServer.ensureStarted(applicationContext)
+                waitUntilLocalServerReady()
+            }
+            val startUrl = buildInitialUrl(intent)
+            webView.loadUrl(startUrl)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val party = extractPartyCodeFromIntent(intent)
+        if (!party.isNullOrBlank()) {
+            webView.loadUrl("${VelaLocalServer.baseUrl()}?party=$party")
+        }
+    }
+
+    private fun buildInitialUrl(intent: Intent?): String {
+        val party = extractPartyCodeFromIntent(intent)
+        return if (!party.isNullOrBlank()) {
+            "${VelaLocalServer.baseUrl()}?party=$party"
+        } else {
+            VelaLocalServer.baseUrl()
+        }
+    }
+
+    private fun extractPartyCodeFromIntent(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        return data.getQueryParameter("party")
+    }
+
+    private fun exitCustomFullscreen() {
+        val cv = customView ?: return
+        rootContainer.removeView(cv)
+        customView = null
+        isCustomFullscreen = false
+        webView.visibility = View.VISIBLE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setSystemBarsHidden(false)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        try {
+            customViewCallback?.onCustomViewHidden()
+        } catch (_: Exception) {
+        }
+        customViewCallback = null
+        injectSafeAreaCss()
+    }
+
+    private fun setSystemBarsHidden(hidden: Boolean) {
+        val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+        if (hidden) {
+            ctrl.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctrl.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            ctrl.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun injectSafeAreaCss() {
+        val top = if (isCustomFullscreen) 0 else lastSafeTopDp
+        val bottom = if (isCustomFullscreen) 0 else lastSafeBottomDp
+        val js =
+            "document.documentElement.style.setProperty('--safe-top','${top}px');" +
+                "document.documentElement.style.setProperty('--safe-bottom','${bottom}px');"
+        webView.post {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private suspend fun waitUntilLocalServerReady() {
+        repeat(40) {
+            try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress(VelaLocalServer.HOST, VelaLocalServer.PORT), 120)
+                    return
+                }
+            } catch (_: Exception) {
+                delay(40)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    inner class VelaAndroidBridge {
+        @JavascriptInterface
+        fun setFullscreenOrientation(mode: String) {
+            preferredFullscreenOrientation = when (mode) {
+                "right" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                "sensor" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            if (isCustomFullscreen) {
+                runOnUiThread {
+                    requestedOrientation = preferredFullscreenOrientation
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveBackupJson(filename: String, content: String): Boolean {
+            return try {
+                val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return false
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: return false
+                    true
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    dir.mkdirs()
+                    File(dir, safeName).writeText(content, Charsets.UTF_8)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun requestInstallPermission(): Boolean {
+            return try {
+                val updater = VelaUpdater.getInstance(this@MainActivity)
+                runOnUiThread {
+                    installPermissionLauncher.launch(updater.permissionIntent())
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun shareText(title: String, text: String): Boolean {
+            return try {
+                runOnUiThread {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    startActivity(Intent.createChooser(sendIntent, title))
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+}
