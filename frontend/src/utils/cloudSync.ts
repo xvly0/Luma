@@ -1,4 +1,4 @@
-import { WATCH_PARTY_BASE_URL } from './watchParty';
+import { getOrCreatePeerId, WATCH_PARTY_BASE_URL } from './watchParty';
 import type { AppSettings } from '../settings';
 import type { EpisodeProgressMap, MediaItem, WatchProgressItem } from '../types';
 
@@ -521,6 +521,7 @@ async function runSyncOnce(
       headers: {
         ...headers,
         'Content-Type': 'application/json',
+        'X-Device-Id': getOrCreatePeerId(),
       },
       body: JSON.stringify({
         iv: encrypted.iv,
@@ -659,4 +660,114 @@ export async function claimPairingCode(
 
   await performCloudSync(getSnapshot, applyMerged);
   return true;
+}
+
+export function subscribeCloudSyncEvents(callbacks: {
+  onVaultUpdated: () => void;
+  onDevicePaired: () => void;
+}): () => void {
+  const syncKey = getSyncKey();
+  if (syncKey.length < 24 || typeof WebSocket === 'undefined' || typeof crypto === 'undefined' || !crypto.subtle) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let ws: WebSocket | null = null;
+  let pingTimer: number | null = null;
+  let reconnectTimer: number | null = null;
+  let backoffMs = 2000;
+
+  const clearTimers = () => {
+    if (pingTimer) {
+      window.clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (reconnectTimer) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const connect = async () => {
+    if (disposed || getSyncKey() !== syncKey) return;
+    try {
+      const secrets = await deriveSecrets(syncKey);
+      if (disposed) return;
+      const wsBase = WATCH_PARTY_BASE_URL.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+      const url = new URL(`${wsBase}/ws/sync/vault/${secrets.vaultId}`);
+      url.searchParams.set('token', secrets.authToken);
+      url.searchParams.set('deviceId', getOrCreatePeerId());
+
+      const socket = new WebSocket(url.toString());
+      ws = socket;
+
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close();
+          return;
+        }
+        backoffMs = 2000;
+        clearTimers();
+        pingTimer = window.setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send('ping');
+          }
+        }, 30_000);
+      };
+
+      socket.onmessage = (ev) => {
+        if (typeof ev.data !== 'string' || ev.data === 'pong') return;
+        try {
+          const msg = JSON.parse(ev.data) as { type?: string; version?: number };
+          if (msg.type === 'vault_updated') {
+            callbacks.onVaultUpdated();
+          } else if (msg.type === 'device_paired') {
+            callbacks.onDevicePaired();
+            callbacks.onVaultUpdated();
+          } else if (msg.type === 'sync_ready' && typeof msg.version === 'number') {
+            const localVer = readMeta().vaultVersion;
+            if (msg.version > localVer) {
+              callbacks.onVaultUpdated();
+            }
+          }
+        } catch {
+        }
+      };
+
+      socket.onclose = () => {
+        if (pingTimer) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (disposed || getSyncKey() !== syncKey) return;
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          backoffMs = Math.min(15_000, backoffMs * 2);
+          void connect();
+        }, backoffMs);
+      };
+
+      socket.onerror = () => {
+        try {
+          socket.close();
+        } catch {
+        }
+      };
+    } catch {
+    }
+  };
+
+  void connect();
+
+  return () => {
+    disposed = true;
+    clearTimers();
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+      }
+      ws = null;
+    }
+  };
 }

@@ -16,7 +16,7 @@ function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -300,10 +300,26 @@ export class WatchPartyRoom extends DurableObject {
     }
   }
 
+  broadcastSync(payload, excludeDeviceId = "") {
+    const encoded = JSON.stringify(payload);
+    for (const client of this.ctx.getWebSockets()) {
+      const att = client.deserializeAttachment();
+      if (!att || att.kind !== "sync") continue;
+      if (excludeDeviceId && att.deviceId === excludeDeviceId) continue;
+      try {
+        client.send(encoded);
+      } catch {
+      }
+    }
+  }
+
   async alarm() {
     const now = Date.now();
     this.ctx.storage.sql.exec("DELETE FROM sync_pair WHERE expires_at <= ?", now);
-    if (this.ctx.getWebSockets().length === 0) {
+    const hasPartySockets = this.ctx
+      .getWebSockets()
+      .some((w) => w.deserializeAttachment()?.kind !== "sync");
+    if (!hasPartySockets) {
       this.ctx.storage.sql.exec("DELETE FROM room_state; DELETE FROM chat_messages; DELETE FROM room_peers;");
     }
   }
@@ -373,6 +389,40 @@ export class WatchPartyRoom extends DurableObject {
       return jsonResponse({ ok: true, syncKey: String(row.sync_key) }, 200, origin);
     }
 
+    if (url.pathname === "/sync-vault/ws") {
+      if (request.headers.get("Upgrade") !== "websocket") {
+        return new Response("Expected WebSocket", { status: 426 });
+      }
+      const token = String(url.searchParams.get("token") || "").trim();
+      if (token.length < 16 || token.length > 128) {
+        return jsonResponse({ error: "Token mancante" }, 401, origin);
+      }
+      const authHash = await sha256Hex(token);
+      const rows = this.ctx.storage.sql
+        .exec("SELECT auth_hash, version FROM sync_vault WHERE id = 1")
+        .toArray();
+      if (rows.length && String(rows[0].auth_hash) !== authHash) {
+        return jsonResponse({ error: "Non autorizzato" }, 403, origin);
+      }
+      const deviceId = String(url.searchParams.get("deviceId") || "").slice(0, 64);
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ kind: "sync", deviceId });
+      server.send(
+        JSON.stringify({
+          type: "sync_ready",
+          version: rows.length ? Number(rows[0].version) : 0,
+        })
+      );
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (request.method === "POST" && url.pathname === "/sync-vault/paired") {
+      this.broadcastSync({ type: "device_paired", ts: Date.now() });
+      return jsonResponse({ ok: true }, 200, origin);
+    }
+
     if (url.pathname === "/sync-vault") {
       const token = extractBearerToken(request);
       if (!token) {
@@ -418,6 +468,7 @@ export class WatchPartyRoom extends DurableObject {
           return jsonResponse({ error: "Dati sync non validi" }, 400, origin);
         }
 
+        const deviceId = String(request.headers.get("X-Device-Id") || "").slice(0, 64);
         const now = Date.now();
         const rows = this.ctx.storage.sql
           .exec("SELECT auth_hash, version, iv, ciphertext, updated_at FROM sync_vault WHERE id = 1")
@@ -431,6 +482,7 @@ export class WatchPartyRoom extends DurableObject {
             ciphertext,
             now
           );
+          this.broadcastSync({ type: "vault_updated", version: 1, updatedAt: now }, deviceId);
           return jsonResponse({ ok: true, version: 1, updatedAt: now }, 200, origin);
         }
 
@@ -462,6 +514,7 @@ export class WatchPartyRoom extends DurableObject {
           ciphertext,
           now
         );
+        this.broadcastSync({ type: "vault_updated", version: nextVersion, updatedAt: now }, deviceId);
         return jsonResponse({ ok: true, version: nextVersion, updatedAt: now }, 200, origin);
       }
 
@@ -1048,12 +1101,37 @@ export default {
         return jsonResponse({ error: "Inserisci un codice di 6 caratteri" }, 400, origin);
       }
       const stub = env.PARTY_ROOMS.getByName(`sync-pair:${code}`);
-      return stub.fetch(
+      const claimRes = await stub.fetch(
         new Request("https://do.internal/sync-pair/claim", {
           method: "POST",
           headers: { Origin: origin },
         })
       );
+      if (!claimRes.ok) return claimRes;
+      const claimData = await claimRes.json();
+      if (claimData && claimData.syncKey) {
+        const vaultId = (await sha256Hex(`luma-vault-id:${claimData.syncKey}`)).slice(0, 40);
+        const vaultStub = env.PARTY_ROOMS.getByName(`sync-vault:${vaultId}`);
+        await vaultStub.fetch(
+          new Request("https://do.internal/sync-vault/paired", {
+            method: "POST",
+            headers: { Origin: origin },
+          })
+        );
+      }
+      return jsonResponse(claimData, 200, origin);
+    }
+
+    const syncWsMatch = url.pathname.match(/^\/ws\/sync\/vault\/([A-Za-z0-9]+)$/);
+    if (syncWsMatch) {
+      const vaultId = sanitizeVaultId(syncWsMatch[1]);
+      if (!vaultId) {
+        return jsonResponse({ error: "Vault ID non valido" }, 400, origin);
+      }
+      const stub = env.PARTY_ROOMS.getByName(`sync-vault:${vaultId}`);
+      const forwardUrl = new URL("https://do.internal/sync-vault/ws");
+      forwardUrl.search = url.search;
+      return stub.fetch(new Request(forwardUrl.toString(), request));
     }
 
     const syncVaultMatch = url.pathname.match(/^\/api\/sync\/vault\/([A-Za-z0-9]+)$/);
@@ -1067,6 +1145,8 @@ export default {
       headers.set("Origin", origin);
       const auth = request.headers.get("Authorization");
       if (auth) headers.set("Authorization", auth);
+      const devId = request.headers.get("X-Device-Id");
+      if (devId) headers.set("X-Device-Id", devId);
       if (request.method === "PUT") {
         headers.set("Content-Type", "application/json");
       }

@@ -35,6 +35,7 @@ import {
   recordFavoriteChange,
   recordMyListChange,
   recordSettingsChange,
+  subscribeCloudSyncEvents,
   unlinkSyncDevice,
   type MergedSyncResult,
   type SyncAppSnapshot,
@@ -151,6 +152,7 @@ export default function App() {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [syncLinked, setSyncLinked] = useState<boolean>(() => isDeviceSynced());
+  const [syncPairedNonce, setSyncPairedNonce] = useState(0);
   const lastOfferedVersionRef = useRef<string | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const syncSnapshotRef = useRef<SyncAppSnapshot>({
@@ -463,7 +465,7 @@ export default function App() {
   const getSyncSnapshot = useCallback((): SyncAppSnapshot => syncSnapshotRef.current, []);
 
   const scheduleAutoSync = useCallback(
-    (delayMs = 2500) => {
+    (delayMs = 800) => {
       if (!isDeviceSynced()) return;
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = window.setTimeout(() => {
@@ -478,20 +480,34 @@ export default function App() {
     if (!syncLinked) return;
     const bootTimer = window.setTimeout(() => {
       void performCloudSync(getSyncSnapshot, applyMergedSync);
-    }, 1200);
+    }, 1000);
+    const unsubWs = subscribeCloudSyncEvents({
+      onVaultUpdated: () => {
+        void performCloudSync(getSyncSnapshot, applyMergedSync);
+      },
+      onDevicePaired: () => {
+        setSyncPairedNonce((n) => n + 1);
+      },
+    });
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void performCloudSync(getSyncSnapshot, applyMergedSync);
       }
     };
+    const onFocus = () => {
+      void performCloudSync(getSyncSnapshot, applyMergedSync);
+    };
     const onOnline = () => {
       void performCloudSync(getSyncSnapshot, applyMergedSync);
     };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
     return () => {
       window.clearTimeout(bootTimer);
+      unsubWs();
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
     };
   }, [syncLinked, getSyncSnapshot, applyMergedSync]);
@@ -533,7 +549,7 @@ export default function App() {
       );
       if (syncableKeys.length > 0) {
         recordSettingsChange();
-        scheduleAutoSync(2500);
+        scheduleAutoSync(800);
       }
     },
     [scheduleAutoSync]
@@ -1209,6 +1225,7 @@ export default function App() {
               subRoute={settingsSubRoute}
               updateStatus={updateStatus}
               syncLinked={syncLinked}
+              syncPairedNonce={syncPairedNonce}
               onGenerateSyncCode={handleGenerateSyncCode}
               onClaimSyncCode={handleClaimSyncCode}
               onUnlinkSync={handleUnlinkSync}

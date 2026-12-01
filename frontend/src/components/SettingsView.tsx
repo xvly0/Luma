@@ -54,6 +54,7 @@ interface SettingsViewProps {
   subRoute: SettingsSubRoute;
   updateStatus?: UpdateStatus | null;
   syncLinked?: boolean;
+  syncPairedNonce?: number;
   onGenerateSyncCode?: () => Promise<{ code: string; formattedCode: string; expiresAt: number }>;
   onClaimSyncCode?: (code: string) => Promise<void>;
   onUnlinkSync?: () => void;
@@ -155,6 +156,7 @@ export function SettingsView({
   subRoute,
   updateStatus = null,
   syncLinked = false,
+  syncPairedNonce = 0,
   onGenerateSyncCode,
   onClaimSyncCode,
   onUnlinkSync,
@@ -180,6 +182,7 @@ export function SettingsView({
   const [claimInput, setClaimInput] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [syncError, setSyncError] = useState('');
+  const lastPairedNonceRef = useRef(syncPairedNonce);
   const cachedProfileAvatar = useCachedAvatarSrc(settings.profileAvatar);
   const matchedNamePreset = NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor);
   const isCustomNameColor = Boolean(settings.profileNameColor && !matchedNamePreset);
@@ -210,6 +213,18 @@ export function SettingsView({
       setSyncError('');
     }
   }, [subRoute]);
+
+  useEffect(() => {
+    if (syncPairedNonce === lastPairedNonceRef.current) return;
+    lastPairedNonceRef.current = syncPairedNonce;
+    setPairCodeData((cur) => {
+      if (cur) {
+        showToast('Nuovo dispositivo collegato');
+        return null;
+      }
+      return cur;
+    });
+  }, [syncPairedNonce]);
 
   useEffect(() => {
     if (!pairCodeData) {
