@@ -1,7 +1,18 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        FileInputStream(keystorePropertiesFile).use { load(it) }
+    }
 }
 
 val syncWebAssets by tasks.registering(Sync::class) {
@@ -23,7 +34,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vela.app"
+        applicationId = "com.luma.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 7
@@ -36,10 +47,22 @@ android {
         }
     }
 
+    signingConfigs {
+        val storePath = keystoreProperties.getProperty("storeFile") ?: System.getenv("KEYSTORE_FILE")
+        if (!storePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = File(storePath).let { if (it.isAbsolute) it else rootProject.file(storePath) }
+                storePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = keystoreProperties.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS")
+                keyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false

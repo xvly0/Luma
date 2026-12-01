@@ -10,6 +10,7 @@ android/build/
 android/app/build/
 android/app/src/main/assets/web/
 android/local.properties
+android/keystore.properties
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/release/
