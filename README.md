@@ -10,6 +10,9 @@
     <img src="https://img.shields.io/badge/Android-APK-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android APK" />
     <img src="https://img.shields.io/badge/Windows-Portable%20EXE-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows Portable EXE" />
   </p>
+
+  <br />
+  <img src="docs/home-preview.png" alt="Luma Home" width="100%" />
 </div>
 
 ---
