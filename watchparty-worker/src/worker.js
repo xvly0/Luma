@@ -55,8 +55,14 @@ function sanitizeName(raw) {
 
 function sanitizeAvatar(raw) {
   const s = String(raw || "").trim();
-  if (!s || s.length > 320) return "";
-  if (s.startsWith("https://")) return s;
+  if (!s) return "";
+  if (s.startsWith("https://") && s.length <= 320) return s;
+  if (
+    s.length <= 28_000 &&
+    /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(s)
+  ) {
+    return s;
+  }
   return "";
 }
 
@@ -98,6 +104,7 @@ function pickColor(seed) {
 export class WatchPartyRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this._handledSockets = new WeakSet();
     this.ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS room_state (
@@ -127,7 +134,20 @@ export class WatchPartyRoom extends DurableObject {
         );
         CREATE TABLE IF NOT EXISTS room_peers (
           peer_id TEXT PRIMARY KEY,
-          first_joined_at INTEGER NOT NULL
+          first_joined_at INTEGER NOT NULL,
+          announced_left INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS pending_disconnects (
+          peer_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          avatar TEXT NOT NULL DEFAULT '',
+          joined_at INTEGER NOT NULL,
+          grace_until INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS room_avatars (
+          peer_id TEXT PRIMARY KEY,
+          avatar TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS sync_pair (
           id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -171,6 +191,20 @@ export class WatchPartyRoom extends DurableObject {
       try {
         this.ctx.storage.sql.exec(
           "ALTER TABLE chat_messages ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"
+        );
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE room_peers ADD COLUMN announced_left INTEGER NOT NULL DEFAULT 0"
+        );
+      } catch {
+        // column already exists
+      }
+      try {
+        this.ctx.storage.sql.exec(
+          "ALTER TABLE room_state ADD COLUMN empty_expire_at INTEGER"
         );
       } catch {
         // column already exists
@@ -271,27 +305,111 @@ export class WatchPartyRoom extends DurableObject {
     );
   }
 
-  getMembers(hostId) {
+  getCustomAvatarMap() {
+    const out = new Map();
+    const rows = this.ctx.storage.sql
+      .exec("SELECT peer_id, avatar FROM room_avatars")
+      .toArray();
+    for (const r of rows) {
+      if (r.peer_id && r.avatar) {
+        out.set(String(r.peer_id), String(r.avatar));
+      }
+    }
+    return out;
+  }
+
+  getPeerAvatar(peerId, fallbackAvatar = "") {
+    const rows = this.ctx.storage.sql
+      .exec("SELECT avatar FROM room_avatars WHERE peer_id = ? LIMIT 1", peerId)
+      .toArray();
+    if (rows.length && rows[0].avatar) return String(rows[0].avatar);
+    return fallbackAvatar || "";
+  }
+
+  getMembers(hostId, includePending = true) {
+    const customAvatars = this.getCustomAvatarMap();
     const map = new Map();
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment();
-      if (!att || !att.peerId) continue;
+      if (!att || !att.peerId || att.kind === "sync") continue;
       map.set(att.peerId, {
         peerId: att.peerId,
         name: att.name,
         color: att.color,
-        avatar: att.avatar || "",
+        avatar: customAvatars.get(att.peerId) || att.avatar || "",
         joinedAt: att.joinedAt,
         isHost: att.peerId === hostId,
       });
     }
+    if (includePending) {
+      const now = Date.now();
+      const pendingRows = this.ctx.storage.sql
+        .exec(
+          "SELECT peer_id, name, color, avatar, joined_at FROM pending_disconnects WHERE grace_until > ?",
+          now
+        )
+        .toArray();
+      for (const p of pendingRows) {
+        if (!map.has(p.peer_id)) {
+          map.set(p.peer_id, {
+            peerId: p.peer_id,
+            name: p.name,
+            color: p.color,
+            avatar: customAvatars.get(p.peer_id) || p.avatar || "",
+            joinedAt: Number(p.joined_at) || now,
+            isHost: p.peer_id === hostId,
+          });
+        }
+      }
+    }
     return Array.from(map.values()).sort((a, b) => a.joinedAt - b.joinedAt);
+  }
+
+  hasActiveSocketForPeer(peerId, excludeWs = null) {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === excludeWs) continue;
+      const att = ws.deserializeAttachment();
+      if (att && att.kind !== "sync" && att.peerId === peerId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async scheduleNextAlarm() {
+    const candidates = [];
+    const pdRows = this.ctx.storage.sql
+      .exec("SELECT MIN(grace_until) AS next_at FROM pending_disconnects")
+      .toArray();
+    if (pdRows.length && pdRows[0].next_at) {
+      candidates.push(Number(pdRows[0].next_at));
+    }
+    const spRows = this.ctx.storage.sql
+      .exec("SELECT MIN(expires_at) AS next_at FROM sync_pair")
+      .toArray();
+    if (spRows.length && spRows[0].next_at) {
+      candidates.push(Number(spRows[0].next_at));
+    }
+    const rsRows = this.ctx.storage.sql
+      .exec("SELECT empty_expire_at FROM room_state WHERE id = 1")
+      .toArray();
+    if (rsRows.length && rsRows[0].empty_expire_at) {
+      candidates.push(Number(rsRows[0].empty_expire_at));
+    }
+    if (candidates.length > 0) {
+      const earliest = Math.min(...candidates);
+      await this.ctx.storage.setAlarm(earliest);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
   }
 
   broadcast(payload, excludeWs = null) {
     const encoded = JSON.stringify(payload);
     for (const client of this.ctx.getWebSockets()) {
       if (client === excludeWs) continue;
+      const att = client.deserializeAttachment();
+      if (att && att.kind === "sync") continue;
       try {
         client.send(encoded);
       } catch {
@@ -313,15 +431,95 @@ export class WatchPartyRoom extends DurableObject {
     }
   }
 
+  async finalizePeerLeave(peerId, name, excludeWs = null) {
+    this.ctx.storage.sql.exec("DELETE FROM pending_disconnects WHERE peer_id = ?", peerId);
+    if (this.hasActiveSocketForPeer(peerId, excludeWs)) return;
+
+    const room = this.getRoomRow();
+    if (!room) return;
+
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "UPDATE room_peers SET announced_left = 1 WHERE peer_id = ?",
+      peerId
+    );
+
+    const remaining = this.getMembers(room.hostId, true).filter((m) => m.peerId !== peerId);
+
+    if (remaining.length === 0) {
+      this.ctx.storage.sql.exec(
+        "UPDATE room_state SET empty_expire_at = ? WHERE id = 1",
+        now + 2 * 60 * 60 * 1000
+      );
+      await this.scheduleNextAlarm();
+      return;
+    }
+
+    let nextHostId = room.hostId;
+    if (peerId === room.hostId) {
+      nextHostId = remaining[0].peerId;
+      this.ctx.storage.sql.exec("UPDATE room_state SET host_id = ? WHERE id = 1", nextHostId);
+    }
+
+    const updatedMembers = remaining.map((m) => ({
+      ...m,
+      isHost: m.peerId === nextHostId,
+    }));
+
+    this.broadcast({ type: "members", hostId: nextHostId, members: updatedMembers }, excludeWs);
+    this.broadcast({ type: "typing", peerId, name, isTyping: false }, excludeWs);
+
+    const leaveMsg = {
+      id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      peerId: "system",
+      name: "Sistema",
+      color: "#9ca3af",
+      text:
+        nextHostId !== room.hostId
+          ? `${name} ha lasciato la stanza · ${remaining[0].name} è ora l'host`
+          : `${name} ha lasciato la stanza`,
+      system: true,
+      reactions: {},
+      ts: now,
+    };
+    this.appendChat(leaveMsg);
+    this.broadcast({ type: "chat", message: leaveMsg }, excludeWs);
+    await this.scheduleNextAlarm();
+  }
+
   async alarm() {
     const now = Date.now();
     this.ctx.storage.sql.exec("DELETE FROM sync_pair WHERE expires_at <= ?", now);
+
+    // Finalize any peers whose disconnect grace period expired without reconnecting
+    const expiredPeers = this.ctx.storage.sql
+      .exec(
+        "SELECT peer_id, name FROM pending_disconnects WHERE grace_until <= ?",
+        now
+      )
+      .toArray();
+    for (const p of expiredPeers) {
+      await this.finalizePeerLeave(String(p.peer_id), String(p.name), null);
+    }
+
     const hasPartySockets = this.ctx
       .getWebSockets()
       .some((w) => w.deserializeAttachment()?.kind !== "sync");
-    if (!hasPartySockets) {
-      this.ctx.storage.sql.exec("DELETE FROM room_state; DELETE FROM chat_messages; DELETE FROM room_peers;");
+    const hasPending =
+      this.ctx.storage.sql.exec("SELECT 1 FROM pending_disconnects LIMIT 1").toArray().length > 0;
+
+    if (!hasPartySockets && !hasPending) {
+      const rsRows = this.ctx.storage.sql
+        .exec("SELECT empty_expire_at FROM room_state WHERE id = 1")
+        .toArray();
+      if (rsRows.length && rsRows[0].empty_expire_at && Number(rsRows[0].empty_expire_at) <= now) {
+        this.ctx.storage.sql.exec(
+          "DELETE FROM room_state; DELETE FROM chat_messages; DELETE FROM room_peers; DELETE FROM pending_disconnects; DELETE FROM room_avatars;"
+        );
+      }
     }
+
+    await this.scheduleNextAlarm();
   }
 
   async fetch(request) {
@@ -543,21 +741,22 @@ export class WatchPartyRoom extends DurableObject {
       }
 
       const now = Date.now();
-      this.ctx.storage.sql.exec("DELETE FROM chat_messages; DELETE FROM room_peers;");
+      this.ctx.storage.sql.exec("DELETE FROM chat_messages; DELETE FROM room_peers; DELETE FROM pending_disconnects; DELETE FROM room_avatars;");
       this.ctx.storage.sql.exec(
         `INSERT OR REPLACE INTO room_state
-         (id, code, host_id, allow_all_controls, media_json, playing, position, playback_rate, updated_at, created_at)
-         VALUES (1, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
+         (id, code, host_id, allow_all_controls, media_json, playing, position, playback_rate, updated_at, created_at, empty_expire_at)
+         VALUES (1, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)`,
         code,
         hostId,
         allowAllControls ? 1 : 0,
         JSON.stringify(media),
         initialPosition,
         now,
-        now
+        now,
+        now + 4 * 60 * 60 * 1000
       );
 
-      await this.ctx.storage.setAlarm(now + 4 * 60 * 60 * 1000);
+      await this.scheduleNextAlarm();
 
       const room = this.getRoomRow();
       return jsonResponse({ ok: true, code, hostId, room }, 201, origin);
@@ -600,7 +799,7 @@ export class WatchPartyRoom extends DurableObject {
       let hadExistingSocket = false;
       for (const existing of this.ctx.getWebSockets()) {
         const att = existing.deserializeAttachment();
-        if (att && att.peerId === peerId) {
+        if (att && att.kind !== "sync" && att.peerId === peerId) {
           hadExistingSocket = true;
           try {
             existing.close(1000, "reconnected");
@@ -610,28 +809,50 @@ export class WatchPartyRoom extends DurableObject {
         }
       }
 
+      const pendingRows = this.ctx.storage.sql
+        .exec("SELECT joined_at FROM pending_disconnects WHERE peer_id = ? LIMIT 1", peerId)
+        .toArray();
+      const wasPendingDisconnect = pendingRows.length > 0;
+      const preservedJoinedAt = wasPendingDisconnect ? Number(pendingRows[0].joined_at) || now : now;
+      if (wasPendingDisconnect) {
+        this.ctx.storage.sql.exec("DELETE FROM pending_disconnects WHERE peer_id = ?", peerId);
+      }
+
       const visitedRows = this.ctx.storage.sql
-        .exec("SELECT 1 FROM room_peers WHERE peer_id = ? LIMIT 1", peerId)
+        .exec("SELECT first_joined_at, announced_left FROM room_peers WHERE peer_id = ? LIMIT 1", peerId)
         .toArray();
       const hasVisited = visitedRows.length > 0;
-      const isReconnect =
-        hasVisited || hadExistingSocket || url.searchParams.get("reconnect") === "1";
+      const hadAnnouncedLeave = hasVisited && Boolean(visitedRows[0].announced_left);
 
       if (!hasVisited) {
         this.ctx.storage.sql.exec(
-          "INSERT OR REPLACE INTO room_peers (peer_id, first_joined_at) VALUES (?, ?)",
+          "INSERT OR REPLACE INTO room_peers (peer_id, first_joined_at, announced_left) VALUES (?, ?, 0)",
           peerId,
           now
         );
+      } else {
+        this.ctx.storage.sql.exec(
+          "UPDATE room_peers SET announced_left = 0 WHERE peer_id = ?",
+          peerId
+        );
       }
+
+      // Clear empty room expiration since someone is active
+      this.ctx.storage.sql.exec("UPDATE room_state SET empty_expire_at = NULL WHERE id = 1");
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ peerId, name, color, avatar, joinedAt: now });
+      server.serializeAttachment({
+        peerId,
+        name,
+        color,
+        avatar,
+        joinedAt: hasVisited ? Number(visitedRows[0].first_joined_at) || preservedJoinedAt : preservedJoinedAt,
+      });
 
-      await this.ctx.storage.deleteAlarm();
+      await this.scheduleNextAlarm();
 
       let currentHostId = room.hostId;
       const members = this.getMembers(currentHostId);
@@ -644,10 +865,13 @@ export class WatchPartyRoom extends DurableObject {
 
       const updatedMembers = this.getMembers(currentHostId);
 
-      // Avoid redundant initial self-join message when the creator opens a brand-new room alone;
-      // on any reconnect, clearly announce "si è riconnesso" instead of "si è unito alla stanza".
+      // Silent reconnect for brief network blips, Cloudflare DO isolate recycles, or socket swaps:
+      // only announce "si è riconnesso" if the room actually saw them leave, or "si è unito" on first join.
+      const isSilentReconnect =
+        wasPendingDisconnect || hadExistingSocket || (hasVisited && !hadAnnouncedLeave);
       const shouldAnnounce =
-        isReconnect || !(peerId === room.hostId && updatedMembers.length === 1);
+        !isSilentReconnect &&
+        (hadAnnouncedLeave || !(peerId === room.hostId && updatedMembers.length === 1));
       let joinMsg = null;
       if (shouldAnnounce) {
         joinMsg = {
@@ -655,7 +879,7 @@ export class WatchPartyRoom extends DurableObject {
           peerId: "system",
           name: "Sistema",
           color: "#9ca3af",
-          text: isReconnect ? `${name} si è riconnesso` : `${name} si è unito alla stanza`,
+          text: hadAnnouncedLeave ? `${name} si è riconnesso` : `${name} si è unito alla stanza`,
           system: true,
           reactions: {},
           seenBy: [],
@@ -743,7 +967,14 @@ export class WatchPartyRoom extends DurableObject {
       }
 
       const action = String(msg.action || "seek");
-      const playing = Boolean(msg.playing);
+      const playing =
+        typeof msg.playing === "boolean"
+          ? msg.playing
+          : action === "play"
+            ? true
+            : action === "pause"
+              ? false
+              : room.playing;
       const position =
         Number.isFinite(msg.position) && msg.position >= 0 ? Number(msg.position) : room.position;
       const playbackRate =
@@ -797,6 +1028,22 @@ export class WatchPartyRoom extends DurableObject {
       return;
     }
 
+    if (msg.type === "set_avatar") {
+      const nextAvatar = sanitizeAvatar(msg.avatar);
+      if (nextAvatar) {
+        this.ctx.storage.sql.exec(
+          "INSERT OR REPLACE INTO room_avatars (peer_id, avatar) VALUES (?, ?)",
+          att.peerId,
+          nextAvatar
+        );
+      } else {
+        this.ctx.storage.sql.exec("DELETE FROM room_avatars WHERE peer_id = ?", att.peerId);
+      }
+      const updatedMembers = this.getMembers(room.hostId);
+      this.broadcast({ type: "members", hostId: room.hostId, members: updatedMembers });
+      return;
+    }
+
     if (msg.type === "chat") {
       const text = String(msg.text || "").trim().slice(0, 320);
       if (!text) return;
@@ -813,7 +1060,7 @@ export class WatchPartyRoom extends DurableObject {
         peerId: att.peerId,
         name: att.name,
         color: att.color,
-        avatar: att.avatar || "",
+        avatar: this.getPeerAvatar(att.peerId, att.avatar),
         text,
         system: false,
         replyTo,
@@ -957,55 +1204,47 @@ export class WatchPartyRoom extends DurableObject {
     }
   }
 
-  async handleDisconnect(ws) {
+  async handleDisconnect(ws, isExplicitLeave = false) {
+    if (this._handledSockets.has(ws)) return;
+    this._handledSockets.add(ws);
+
     const att = ws.deserializeAttachment();
-    if (!att || !att.peerId) return;
+    if (!att || !att.peerId || att.kind === "sync") return;
+
+    // If the same peer already opened a replacement socket, ignore this stale close
+    if (this.hasActiveSocketForPeer(att.peerId, ws)) return;
 
     const room = this.getRoomRow();
     if (!room) return;
 
-    const remaining = this.getMembers(room.hostId).filter((m) => m.peerId !== att.peerId);
-    const now = Date.now();
-
-    if (remaining.length === 0) {
-      await this.ctx.storage.setAlarm(now + 2 * 60 * 60 * 1000);
+    if (isExplicitLeave) {
+      await this.finalizePeerLeave(att.peerId, att.name, ws);
       return;
     }
 
-    let nextHostId = room.hostId;
-    if (att.peerId === room.hostId) {
-      nextHostId = remaining[0].peerId;
-      this.ctx.storage.sql.exec("UPDATE room_state SET host_id = ? WHERE id = 1", nextHostId);
-    }
-
-    const updatedMembers = remaining.map((m) => ({
-      ...m,
-      isHost: m.peerId === nextHostId,
-    }));
-
-    this.broadcast({ type: "members", hostId: nextHostId, members: updatedMembers }, ws);
+    // Transient network / Cloudflare edge drop: grant a 12s grace window before
+    // announcing leave or transferring host so quick auto-reconnects stay silent & seamless.
+    const now = Date.now();
+    const graceUntil = now + 12_000;
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO pending_disconnects
+       (peer_id, name, color, avatar, joined_at, grace_until)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      att.peerId,
+      att.name,
+      att.color || "#60a5fa",
+      att.avatar || "",
+      Number(att.joinedAt) || now,
+      graceUntil
+    );
     this.broadcast({ type: "typing", peerId: att.peerId, name: att.name, isTyping: false }, ws);
-
-    const leaveMsg = {
-      id: `sys-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      peerId: "system",
-      name: "Sistema",
-      color: "#9ca3af",
-      text:
-        nextHostId !== room.hostId
-          ? `${att.name} ha lasciato la stanza · ${remaining[0].name} è ora l'host`
-          : `${att.name} ha lasciato la stanza`,
-      system: true,
-      reactions: {},
-      ts: now,
-    };
-    this.appendChat(leaveMsg);
-    this.broadcast({ type: "chat", message: leaveMsg }, ws);
+    await this.scheduleNextAlarm();
   }
 
   async webSocketClose(ws, code, reason) {
     if (reason !== "reconnected") {
-      await this.handleDisconnect(ws);
+      const isExplicitLeave = code === 1000 && reason === "left";
+      await this.handleDisconnect(ws, isExplicitLeave);
     }
     if (
       code >= 1000 &&
@@ -1021,7 +1260,7 @@ export class WatchPartyRoom extends DurableObject {
   }
 
   async webSocketError(ws) {
-    await this.handleDisconnect(ws);
+    await this.handleDisconnect(ws, false);
   }
 }
 

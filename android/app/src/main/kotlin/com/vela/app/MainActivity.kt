@@ -6,11 +6,17 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,6 +30,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -51,6 +58,13 @@ class MainActivity : AppCompatActivity() {
 
     private val filePickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            val cb = filePathCallback
+            filePathCallback = null
+            cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        }
+
+    private val imagePickerLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
             val cb = filePathCallback
             filePathCallback = null
             cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
@@ -212,8 +226,21 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
+                val wantsImage = fileChooserParams?.acceptTypes?.any {
+                    it.startsWith("image/", ignoreCase = true)
+                } == true
                 return try {
-                    filePickerLauncher.launch(arrayOf("application/json", "*/*"))
+                    if (wantsImage) {
+                        try {
+                            imagePickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        } catch (_: Exception) {
+                            filePickerLauncher.launch(arrayOf("image/*"))
+                        }
+                    } else {
+                        filePickerLauncher.launch(arrayOf("application/json", "*/*"))
+                    }
                     true
                 } catch (_: Exception) {
                     this@MainActivity.filePathCallback = null
@@ -393,6 +420,53 @@ class MainActivity : AppCompatActivity() {
                 true
             } catch (_: Exception) {
                 false
+            }
+        }
+
+        @JavascriptInterface
+        fun hapticTick() {
+            runOnUiThread {
+                var didVibrate = false
+                try {
+                    val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        (getSystemService(VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                    } else {
+                        @Suppress("DEPRECATION")
+                        getSystemService(VIBRATOR_SERVICE) as? Vibrator
+                    }
+                    if (vibrator != null && vibrator.hasVibrator()) {
+                        val amp = if (vibrator.hasAmplitudeControl()) 220 else VibrationEffect.DEFAULT_AMPLITUDE
+                        val effect = VibrationEffect.createOneShot(24L, amp)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val attrs = VibrationAttributes.Builder()
+                                .setUsage(VibrationAttributes.USAGE_MEDIA)
+                                .build()
+                            vibrator.vibrate(effect, attrs)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val audioAttrs = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                            @Suppress("DEPRECATION")
+                            vibrator.vibrate(effect, audioAttrs)
+                        }
+                        didVibrate = true
+                    }
+                } catch (_: Exception) {
+                }
+                if (!didVibrate) {
+                    try {
+                        val targetView = customView ?: webView
+                        @Suppress("DEPRECATION")
+                        targetView.performHapticFeedback(
+                            HapticFeedbackConstants.LONG_PRESS,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or
+                                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
     }

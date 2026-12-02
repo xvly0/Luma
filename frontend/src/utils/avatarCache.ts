@@ -95,6 +95,72 @@ export function getCachedAvatarSrc(url?: string | null): string {
   return memCache.get(url) || url;
 }
 
+const CUSTOM_AVATAR_SIZE = 160;
+const CUSTOM_AVATAR_MAX_CHARS = 24_000;
+
+export function processCustomAvatarFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+      reject(new Error('Seleziona un file immagine valido'));
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || CUSTOM_AVATAR_SIZE;
+        const h = img.naturalHeight || CUSTOM_AVATAR_SIZE;
+        const side = Math.min(w, h);
+        const sx = Math.floor((w - side) / 2);
+        const sy = Math.floor((h - side) / 2);
+        const canvas = document.createElement('canvas');
+        canvas.width = CUSTOM_AVATAR_SIZE;
+        canvas.height = CUSTOM_AVATAR_SIZE;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Impossibile elaborare questa immagine'));
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, CUSTOM_AVATAR_SIZE, CUSTOM_AVATAR_SIZE);
+        URL.revokeObjectURL(objectUrl);
+
+        // Prefer compact WebP (typically 5–10 KB), stepping down quality if needed, with JPEG fallback
+        let dataUrl = canvas.toDataURL('image/webp', 0.82);
+        if (dataUrl.startsWith('data:image/webp')) {
+          if (dataUrl.length > CUSTOM_AVATAR_MAX_CHARS) {
+            dataUrl = canvas.toDataURL('image/webp', 0.68);
+          }
+          if (dataUrl.length > CUSTOM_AVATAR_MAX_CHARS) {
+            dataUrl = canvas.toDataURL('image/webp', 0.54);
+          }
+        } else {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          if (dataUrl.length > CUSTOM_AVATAR_MAX_CHARS) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.66);
+          }
+        }
+
+        if (!dataUrl.startsWith('data:image/')) {
+          reject(new Error('Formato immagine non supportato'));
+          return;
+        }
+        resolve(dataUrl);
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Impossibile elaborare questa immagine'));
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Impossibile aprire questa immagine'));
+    };
+    img.src = objectUrl;
+  });
+}
+
 export function clearCachedProfileAvatar(): void {
   memCache.clear();
   pinnedImages.clear();

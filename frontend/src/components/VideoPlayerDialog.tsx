@@ -212,11 +212,27 @@ function formatClock(ts: number): string {
   }
 }
 
+function splitMessageTail(text: string): { lead: string; tail: string; bindTail: boolean } {
+  const lastNewline = text.lastIndexOf('\n');
+  const lastSpace = text.lastIndexOf(' ');
+  const lastBreak = Math.max(lastNewline, lastSpace);
+  if (lastBreak < 0) {
+    return { lead: '', tail: text, bindTail: false };
+  }
+  const lead = text.slice(0, lastBreak + 1);
+  const tail = text.slice(lastBreak + 1);
+  const hasPrevTextOnLine =
+    lastSpace > lastNewline && lead.slice(lastNewline + 1).trim().length > 0;
+  // Bind the last short word to the timestamp so the timestamp never sits alone on an empty bottom row
+  const bindTail = hasPrevTextOnLine && tail.length > 0 && tail.length <= 16;
+  return { lead, tail, bindTail };
+}
+
 function SkipBackRoundedIcon() {
   return (
     <svg
-      width="18.5"
-      height="18.5"
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -234,8 +250,8 @@ function SkipBackRoundedIcon() {
 function SkipForwardRoundedIcon() {
   return (
     <svg
-      width="18.5"
-      height="18.5"
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -252,7 +268,7 @@ function SkipForwardRoundedIcon() {
 
 function SendSolidIcon() {
   return (
-    <svg width="17.5" height="17.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M5.4 4.85c-.62-.28-1.3.18-1.3.86v3.72c0 .44.31.82.74.91l6.85 1.46c.22.05.22.35 0 .4l-6.85 1.46a.93.93 0 0 0-.74.91v3.72c0 .68.68 1.14 1.3.86l14.95-6.64c.67-.3.67-1.26 0-1.56L5.4 4.85Z" />
     </svg>
   );
@@ -331,8 +347,16 @@ export function VideoPlayerDialog({
   const wsPingRef = useRef<number | null>(null);
   const wsReconnectRef = useRef<number | null>(null);
   const applyingRemoteUntilRef = useRef(0);
+  const suppressPlayPauseSyncUntilRef = useRef(0);
+  const isUnloadingStreamRef = useRef(false);
   const clockOffsetRef = useRef(0);
   const pendingSyncRef = useRef<RemoteSyncState | null>(null);
+  const lastRemoteSyncRef = useRef<RemoteSyncState | null>(null);
+  const intendedPlayingRef = useRef<boolean | null>(null);
+  const scrubbingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+  const partySessionRef = useRef<WatchPartySession | null>(partySession);
+  partySessionRef.current = partySession;
   const requestRef = useRef<PlaybackRequest | null>(request);
   const openMenuRef = useRef<SettingsPanel>('none');
   const chatOpenRef = useRef(false);
@@ -408,6 +432,11 @@ export function VideoPlayerDialog({
   const [partyChat, setPartyChat] = useState<WatchPartyChatMessage[]>([]);
   const [floatingBubbles, setFloatingBubbles] = useState<FloatingBubble[]>([]);
   const [typingPeers, setTypingPeers] = useState<Array<{ peerId: string; name: string; color: string }>>([]);
+  const typingPeersRef = useRef<Array<{ peerId: string; name: string; color: string }>>([]);
+  typingPeersRef.current = typingPeers;
+  const typingBubbleRef = useRef<HTMLDivElement | null>(null);
+  const pendingTypingMorphRef = useRef<{ msgId: string; peerId: string; width: number; height: number } | null>(null);
+  const skipTypingExitPeerRef = useRef<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
   const [replyingTo, setReplyingTo] = useState<WatchPartyReplyRef | null>(null);
   const [tappedMsgId, setTappedMsgId] = useState<string | null>(null);
@@ -448,13 +477,22 @@ export function VideoPlayerDialog({
   };
 
   const applyRemotePlayback = (sync: RemoteSyncState) => {
+    lastRemoteSyncRef.current = sync;
+    intendedPlayingRef.current = sync.playing;
+    applyingRemoteUntilRef.current = Date.now() + 1200;
+
     const v = videoRef.current;
+    // Always enforce pause immediately — even before readyState >= 1 — to cancel any in-flight play()
+    if (!sync.playing && v) {
+      if (!v.paused) v.pause();
+      setPlaying(false);
+    }
+
     if (!v || v.readyState < 1) {
       pendingSyncRef.current = sync;
       return;
     }
     pendingSyncRef.current = null;
-    applyingRemoteUntilRef.current = Date.now() + 750;
 
     const nowServer = Date.now() + clockOffsetRef.current;
     const elapsedSec = sync.playing ? Math.max(0, (nowServer - sync.updatedAt) / 1000) : 0;
@@ -467,7 +505,14 @@ export function VideoPlayerDialog({
       setPlaybackRate(sync.playbackRate);
     }
 
-    if (Math.abs(v.currentTime - targetPos) > 0.85) {
+    // Pause BEFORE seeking when remote state is paused so seeking can never resume playback
+    if (!sync.playing && !v.paused) {
+      v.pause();
+      setPlaying(false);
+    }
+
+    const driftThreshold = sync.playing ? 0.85 : 0.15;
+    if (Math.abs(v.currentTime - targetPos) > driftThreshold) {
       v.currentTime = targetPos;
       setCurrentTime(targetPos);
     }
@@ -477,11 +522,15 @@ export function VideoPlayerDialog({
         v.play().catch(() => {
           v.muted = true;
           setMuted(true);
+          showPartyNotice('Audio disattivato dal browser · tocca per riattivare', 2800);
           v.play().catch(() => {});
         });
       }
-    } else if (!v.paused) {
-      v.pause();
+    } else {
+      if (!v.paused) v.pause();
+      setPlaying(false);
+      setLoading(false);
+      bumpHud(true);
     }
   };
 
@@ -489,16 +538,21 @@ export function VideoPlayerDialog({
     action: 'play' | 'pause' | 'seek' | 'rate' | 'episode',
     override?: { playing?: boolean; position?: number; playbackRate?: number; media?: WatchPartyMedia }
   ) => {
-    if (!partySession) return;
+    if (!partySessionRef.current) return;
     if (Date.now() < applyingRemoteUntilRef.current) return;
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const v = videoRef.current;
+    const resolvedPlaying =
+      override?.playing !== undefined
+        ? Boolean(override.playing)
+        : Boolean(v && !v.paused && !v.ended);
+    intendedPlayingRef.current = resolvedPlaying;
     ws.send(
       JSON.stringify({
         type: 'sync',
         action,
-        playing: override?.playing ?? Boolean(v && !v.paused),
+        playing: resolvedPlaying,
         position: override?.position ?? (v?.currentTime || 0),
         playbackRate: override?.playbackRate ?? playbackRate,
         media: override?.media,
@@ -567,10 +621,16 @@ export function VideoPlayerDialog({
       setUnreadChat(0);
       sentSeenIdsRef.current.clear();
       pendingSyncRef.current = null;
+      lastRemoteSyncRef.current = null;
+      intendedPlayingRef.current = null;
       return;
     }
 
     sentSeenIdsRef.current.clear();
+    pendingSyncRef.current = null;
+    lastRemoteSyncRef.current = null;
+    intendedPlayingRef.current =
+      partySession.isCreator === false && partySession.initialPlaying === false ? false : null;
     setPartyHostId(partySession.hostId);
     setPartyAllowAll(partySession.allowAllControls);
     setUnreadChat(0);
@@ -578,9 +638,32 @@ export function VideoPlayerDialog({
 
     let disposed = false;
     let hasConnectedOnce = false;
+    let reconnectAttempt = 0;
+
+    const scheduleReconnect = () => {
+      if (disposed) return;
+      if (wsReconnectRef.current) {
+        window.clearTimeout(wsReconnectRef.current);
+        wsReconnectRef.current = null;
+      }
+      const delays = [800, 1400, 2200, 3200, 4000];
+      const delay = delays[Math.min(reconnectAttempt, delays.length - 1)];
+      reconnectAttempt += 1;
+      wsReconnectRef.current = window.setTimeout(() => {
+        wsReconnectRef.current = null;
+        connect(hasConnectedOnce);
+      }, delay);
+    };
 
     const connect = (isReconnect = false) => {
       if (disposed) return;
+      if (wsReconnectRef.current) {
+        window.clearTimeout(wsReconnectRef.current);
+        wsReconnectRef.current = null;
+      }
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        return;
+      }
       const wsUrl = buildWatchPartyWsUrl(
         partySession.code,
         partySession.peerId,
@@ -591,23 +674,51 @@ export function VideoPlayerDialog({
       );
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
+      let lastActivityAt = Date.now();
 
       ws.onopen = () => {
-        if (disposed) {
-          ws.close();
+        if (disposed || wsRef.current !== ws) {
+          try {
+            ws.close(1000, 'reconnected');
+          } catch {
+          }
           return;
         }
         hasConnectedOnce = true;
+        reconnectAttempt = 0;
+        lastActivityAt = Date.now();
         setPartyConnected(true);
+        if (partySession.peerAvatar && partySession.peerAvatar.startsWith('data:image/')) {
+          try {
+            ws.send(
+              JSON.stringify({
+                type: 'set_avatar',
+                avatar: partySession.peerAvatar,
+              })
+            );
+          } catch {
+          }
+        }
         if (wsPingRef.current) window.clearInterval(wsPingRef.current);
         wsPingRef.current = window.setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send('ping');
+          if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return;
+          // Detect half-open silent mobile sockets quickly (within the 12s server grace period)
+          if (Date.now() - lastActivityAt > 32_000) {
+            try {
+              ws.close();
+            } catch {
+            }
+            return;
           }
-        }, 25_000);
+          try {
+            ws.send('ping');
+          } catch {
+          }
+        }, 15_000);
       };
 
       ws.onmessage = (evt) => {
+        lastActivityAt = Date.now();
         if (disposed || typeof evt.data !== 'string' || evt.data === 'pong') return;
         let msg: Record<string, unknown>;
         try {
@@ -623,17 +734,31 @@ export function VideoPlayerDialog({
         if (msg.type === 'room_state') {
           if (typeof msg.hostId === 'string') setPartyHostId(msg.hostId);
           setPartyAllowAll(Boolean(msg.allowAllControls));
-          if (Array.isArray(msg.members)) setPartyMembers(msg.members as WatchPartyMember[]);
+          const nextMembers = Array.isArray(msg.members) ? (msg.members as WatchPartyMember[]) : [];
+          if (Array.isArray(msg.members)) setPartyMembers(nextMembers);
           if (Array.isArray(msg.chat)) setPartyChat(msg.chat as WatchPartyChatMessage[]);
 
-          if (msg.hostId !== partySession.peerId) {
-            applyRemotePlayback({
-              playing: Boolean(msg.playing),
-              position: Number(msg.position) || 0,
-              playbackRate: Number(msg.playbackRate) || 1,
-              updatedAt: Number(msg.updatedAt) || Date.now(),
-              serverTime: Number(msg.serverTime) || Date.now(),
-            });
+          const remoteSnapshot: RemoteSyncState = {
+            playing: Boolean(msg.playing),
+            position: Number(msg.position) || 0,
+            playbackRate: Number(msg.playbackRate) || 1,
+            updatedAt: Number(msg.updatedAt) || Date.now(),
+            serverTime: Number(msg.serverTime) || Date.now(),
+          };
+          const isHostSelf = msg.hostId === partySession.peerId;
+          const isSoloFreshHost = isHostSelf && !isReconnect && nextMembers.length <= 1;
+
+          if (!isSoloFreshHost) {
+            applyRemotePlayback(remoteSnapshot);
+          } else {
+            lastRemoteSyncRef.current = remoteSnapshot;
+            const v = videoRef.current;
+            if (v && !v.paused && !remoteSnapshot.playing) {
+              // Fresh host is already playing locally — push real playing state to server immediately
+              sendPartySync('play', { playing: true, position: v.currentTime || 0 });
+            } else if (v && v.paused) {
+              intendedPlayingRef.current = false;
+            }
           }
           return;
         }
@@ -765,6 +890,25 @@ export function VideoPlayerDialog({
 
         if (msg.type === 'chat' && msg.message) {
           const chatItem = msg.message as WatchPartyChatMessage;
+          const activeTyper = typingPeersRef.current[0];
+          if (
+            !chatItem.system &&
+            chatOpenRef.current &&
+            activeTyper &&
+            activeTyper.peerId === chatItem.peerId &&
+            typingBubbleRef.current
+          ) {
+            const rect = typingBubbleRef.current.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              pendingTypingMorphRef.current = {
+                msgId: chatItem.id,
+                peerId: chatItem.peerId,
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+              };
+              skipTypingExitPeerRef.current = chatItem.peerId;
+            }
+          }
           setTypingPeers((prev) => prev.filter((x) => x.peerId !== chatItem.peerId));
           setPartyChat((prev) => [...prev.slice(-49), chatItem]);
           if (!chatOpenRef.current) {
@@ -781,13 +925,14 @@ export function VideoPlayerDialog({
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         setPartyConnected(false);
         if (wsPingRef.current) {
           window.clearInterval(wsPingRef.current);
           wsPingRef.current = null;
         }
         if (!disposed) {
-          wsReconnectRef.current = window.setTimeout(() => connect(hasConnectedOnce), 2200);
+          scheduleReconnect();
         }
       };
 
@@ -799,10 +944,35 @@ export function VideoPlayerDialog({
       };
     };
 
+    const handleNetworkWake = () => {
+      if (disposed) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        reconnectAttempt = 0;
+        connect(hasConnectedOnce);
+      } else if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send('ping');
+        } catch {
+        }
+      }
+    };
+
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible') {
+        handleNetworkWake();
+      }
+    };
+
+    window.addEventListener('online', handleNetworkWake);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+
     connect();
 
     return () => {
       disposed = true;
+      window.removeEventListener('online', handleNetworkWake);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
       if (wsPingRef.current) window.clearInterval(wsPingRef.current);
       if (wsReconnectRef.current) window.clearTimeout(wsReconnectRef.current);
       if (partyNoticeTimerRef.current) window.clearTimeout(partyNoticeTimerRef.current);
@@ -874,8 +1044,13 @@ export function VideoPlayerDialog({
     }
   }, [request]);
 
+  const streamKey = request
+    ? `${request.titleId}:${request.slug}:${request.episode?.id ?? 'movie'}:${request.isTrailer ? 'trailer' : 'full'}`
+    : '';
+
   useEffect(() => {
-    if (!request) return;
+    const activeReq = requestRef.current;
+    if (!streamKey || !activeReq) return;
     const ctrl = new AbortController();
     const video = videoRef.current;
     setLoading(true);
@@ -885,6 +1060,8 @@ export function VideoPlayerDialog({
     setDuration(0);
     setBufferedEnd(0);
     setScrubbing(false);
+    scrubbingRef.current = false;
+    scrubValueRef.current = null;
     setQualityLevels([]);
     setActiveQuality(-1);
     setCurrentAutoHeight(0);
@@ -899,6 +1076,7 @@ export function VideoPlayerDialog({
     bumpHud(true);
 
     const cleanupHls = () => {
+      isUnloadingStreamRef.current = true;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -908,13 +1086,16 @@ export function VideoPlayerDialog({
         video.removeAttribute('src');
         video.load();
       }
+      window.setTimeout(() => {
+        isUnloadingStreamRef.current = false;
+      }, 0);
     };
 
     cleanupHls();
 
-    const streamReq = request.isTrailer
-      ? fetchPreviewStream(request.titleId, request.slug, ctrl.signal)
-      : fetchStreamUrl(request.titleId, request.episode?.id ?? null, false, ctrl.signal);
+    const streamReq = activeReq.isTrailer
+      ? fetchPreviewStream(activeReq.titleId, activeReq.slug, ctrl.signal)
+      : fetchStreamUrl(activeReq.titleId, activeReq.episode?.id ?? null, false, ctrl.signal);
 
     streamReq
       .then((res) => {
@@ -922,12 +1103,34 @@ export function VideoPlayerDialog({
         const streamUrl = res.hlsUrl;
 
         const seekToResume = () => {
-          if (pendingSyncRef.current) {
-            applyRemotePlayback(pendingSyncRef.current);
+          const activeParty = partySessionRef.current;
+          if (activeParty) {
+            const authSync = pendingSyncRef.current || lastRemoteSyncRef.current;
+            if (authSync) {
+              applyRemotePlayback(authSync);
+              return;
+            }
+            if (activeReq.resumeAt && activeReq.resumeAt > 5) {
+              video.currentTime = activeReq.resumeAt;
+              setCurrentTime(activeReq.resumeAt);
+            }
+            video.playbackRate = 1;
+            // Never auto-play when joining an existing Watch Party before room_state confirms playing
+            if (!activeParty.isCreator || activeParty.initialPlaying === false) {
+              video.pause();
+              setPlaying(false);
+              setLoading(false);
+              bumpHud(true);
+              return;
+            }
+            video.play().catch(() => {
+              setLoading(false);
+              bumpHud(true);
+            });
             return;
           }
-          if (request.resumeAt && request.resumeAt > 5) {
-            video.currentTime = request.resumeAt;
+          if (activeReq.resumeAt && activeReq.resumeAt > 5) {
+            video.currentTime = activeReq.resumeAt;
           }
           video.playbackRate = 1;
           video.play().catch(() => {
@@ -941,6 +1144,8 @@ export function VideoPlayerDialog({
             enableWorker: true,
             lowLatencyMode: false,
             backBufferLength: 60,
+            capLevelToPlayerSize: false,
+            abrEwmaDefaultEstimate: 50_000_000,
           });
           hlsRef.current = hls;
           hls.loadSource(streamUrl);
@@ -983,11 +1188,21 @@ export function VideoPlayerDialog({
               .map((lvl, i) => ({
                 idx: i,
                 height: lvl.height || 0,
+                bitrate: lvl.bitrate || 0,
                 label: lvl.height ? `${lvl.height}p` : `Livello ${i + 1}`,
               }))
-              .sort((a, b) => b.height - a.height);
-            setQualityLevels(qLevels);
+              .sort((a, b) => (b.height !== a.height ? b.height - a.height : b.bitrate - a.bitrate));
+            setQualityLevels(qLevels.map(({ idx, height, label }) => ({ idx, height, label })));
             setActiveQuality(-1);
+
+            // "Auto" always locks onto the highest available quality level immediately
+            const bestLevel = qLevels[0];
+            if (bestLevel) {
+              hls.startLevel = bestLevel.idx;
+              hls.currentLevel = bestLevel.idx;
+              hls.loadLevel = bestLevel.idx;
+              if (bestLevel.height) setCurrentAutoHeight(bestLevel.height);
+            }
 
             syncHlsAudioTracks();
             syncHlsSubTracks();
@@ -1047,7 +1262,7 @@ export function VideoPlayerDialog({
       if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
       cleanupHls();
     };
-  }, [request]);
+  }, [streamKey]);
 
   useEffect(() => {
     if (!request) return;
@@ -1191,10 +1406,35 @@ export function VideoPlayerDialog({
     });
   }, [typingPip]);
 
-  useEffect(() => {
-    if (chatInputRef.current) {
-      chatInputRef.current.style.height = '';
+  const syncChatInputHeight = (overrideVal?: string) => {
+    const el = chatInputRef.current;
+    if (!el) return;
+    const val = overrideVal !== undefined ? overrideVal : el.value;
+    el.style.height = '';
+    if (!val) return;
+    const baseH = typingPip ? 36 : 40;
+    const maxH = typingPip ? 54 : 96;
+    const borderY = el.offsetHeight - el.clientHeight;
+    const needed = el.scrollHeight + borderY;
+    if (needed > baseH + 1) {
+      el.style.height = `${Math.min(needed, maxH)}px`;
     }
+  };
+
+  useLayoutEffect(() => {
+    if (!chatOpen) return;
+    syncChatInputHeight(chatDraft);
+    const rafId = window.requestAnimationFrame(() => syncChatInputHeight());
+    const onResize = () => syncChatInputHeight();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typingPip, isMobileLandscape, chatOpen, chatDraft]);
+
+  useEffect(() => {
     if (typingPip) {
       setRoomDrawerOpen(false);
       setOpenMenu('none');
@@ -1206,6 +1446,133 @@ export function VideoPlayerDialog({
       });
     }
   }, [typingPip]);
+
+  // Tighten wrapped multi-line chat bubbles so line 1 has zero wasted right-side gap
+  useLayoutEffect(() => {
+    if (!chatOpen) return;
+    const container = chatScrollRef.current;
+    if (!container) return;
+
+    const tightenBubbles = () => {
+      const rows = container.querySelectorAll<HTMLElement>('.velaMsgTextRow');
+      const range = document.createRange();
+      rows.forEach((row) => {
+        row.style.width = '';
+        const textEl = row.querySelector<HTMLElement>('.velaMsgText');
+        if (!textEl) return;
+        const rowRect = row.getBoundingClientRect();
+        const unscaledRowW = row.offsetWidth;
+        if (unscaledRowW <= 0 || rowRect.width <= 0) return;
+
+        const scaleX = rowRect.width / unscaledRowW || 1;
+        range.selectNodeContents(textEl);
+        const rects = Array.from(range.getClientRects()).filter(
+          (r) => r.width > 0.5 && r.height > 0.5
+        );
+        if (rects.length < 2) return;
+
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        let maxRight = rowRect.left;
+        for (const r of rects) {
+          if (r.top < minTop) minTop = r.top;
+          if (r.bottom > maxBottom) maxBottom = r.bottom;
+          if (r.right > maxRight) maxRight = r.right;
+        }
+        const phantom = row.querySelector<HTMLElement>('.velaMsgTimePhantom');
+        if (phantom) {
+          const pRect = phantom.getBoundingClientRect();
+          if (pRect.width > 0 && pRect.right > maxRight) {
+            maxRight = pRect.right;
+          }
+        }
+
+        const scaleY = row.offsetHeight > 0 ? rowRect.height / row.offsetHeight || 1 : 1;
+        const unscaledSpanH = (maxBottom - minTop) / scaleY;
+        // Only tighten when the message genuinely wraps onto 2+ visual lines
+        if (unscaledSpanH < 24) return;
+
+        const usedW = (maxRight - rowRect.left) / scaleX;
+        if (usedW > 0 && unscaledRowW - usedW > 4) {
+          row.style.width = `${Math.ceil(usedW) + 2}px`;
+        }
+      });
+    };
+
+    tightenBubbles();
+
+    // Silky morph from typing bubble -> newly arrived message bubble (zero snap / zero overlap)
+    const morph = pendingTypingMorphRef.current;
+    if (morph) {
+      const msgEl = container.querySelector<HTMLElement>(`[data-msg-id="${morph.msgId}"]`);
+      const innerEl = msgEl?.querySelector<HTMLElement>('.velaMsgInner');
+      if (innerEl) {
+        pendingTypingMorphRef.current = null;
+        const endW = innerEl.offsetWidth;
+        const endH = innerEl.offsetHeight;
+        const textRowEl = innerEl.querySelector<HTMLElement>('.velaMsgTextRow');
+        const prevTextMinW = textRowEl?.style.minWidth || '';
+        const lockedTextW = textRowEl ? textRowEl.offsetWidth : 0;
+
+        if (endW > 0 && endH > 0 && (Math.abs(endW - morph.width) > 2 || Math.abs(endH - morph.height) > 2)) {
+          if (textRowEl && lockedTextW > 0) {
+            textRowEl.style.minWidth = `${lockedTextW}px`;
+          }
+          innerEl.style.overflow = 'hidden';
+          innerEl.style.boxSizing = 'border-box';
+          const contentNodes = Array.from(
+            innerEl.querySelectorAll<HTMLElement>('.velaMsgMeta, .velaQuotedMsg, .velaMsgTextRow')
+          );
+          contentNodes.forEach((n) => {
+            n.style.opacity = '0';
+          });
+
+          const boxCtrl = animate(
+            innerEl,
+            {
+              width: [`${morph.width}px`, `${endW}px`],
+              height: [`${morph.height}px`, `${endH}px`],
+            },
+            { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
+          );
+          contentNodes.forEach((n) => {
+            animate(
+              n,
+              { opacity: [0, 1], y: [3, 0] },
+              { duration: 0.2, delay: 0.06, ease: [0.22, 1, 0.36, 1] }
+            );
+          });
+          boxCtrl.then(() => {
+            innerEl.style.width = '';
+            innerEl.style.height = '';
+            innerEl.style.overflow = '';
+            innerEl.style.boxSizing = '';
+            if (textRowEl) {
+              textRowEl.style.minWidth = prevTextMinW;
+            }
+            contentNodes.forEach((n) => {
+              n.style.opacity = '';
+              n.style.transform = '';
+            });
+          });
+        }
+      }
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      skipTypingExitPeerRef.current = null;
+      tightenBubbles();
+    });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => tightenBubbles());
+      ro.observe(container);
+    }
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [chatOpen, partyChat, isMobileLandscape, typingPip]);
 
   useEffect(() => {
     const aside = sheetAsideRef.current;
@@ -1282,12 +1649,15 @@ export function VideoPlayerDialog({
     if (!guardPartyControl()) return;
     const v = videoRef.current;
     if (!v) return;
+    suppressPlayPauseSyncUntilRef.current = Date.now() + 400;
     if (v.paused) {
+      intendedPlayingRef.current = true;
       v.play().catch(() => {});
       triggerPlayRipple(true);
       sendPartySync('play', { playing: true, position: v.currentTime });
       bumpHud();
     } else {
+      intendedPlayingRef.current = false;
       v.pause();
       triggerPlayRipple(false);
       sendPartySync('pause', { playing: false, position: v.currentTime });
@@ -1349,9 +1719,10 @@ export function VideoPlayerDialog({
     const v = videoRef.current;
     if (!v) return;
     const nextT = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
+    const wasPlaying = !v.paused && !v.ended;
     v.currentTime = nextT;
     setCurrentTime(nextT);
-    sendPartySync('seek', { playing: !v.paused, position: nextT });
+    sendPartySync('seek', { playing: wasPlaying, position: nextT });
 
     const dir: 'back' | 'forward' = delta >= 0 ? 'forward' : 'back';
     const now = Date.now();
@@ -1381,15 +1752,28 @@ export function VideoPlayerDialog({
   const handleSetSpeed = (rate: number) => {
     if (!guardPartyControl()) return;
     setPlaybackRate(rate);
-    if (videoRef.current) videoRef.current.playbackRate = rate;
-    sendPartySync('rate', { playbackRate: rate });
+    const v = videoRef.current;
+    if (v) v.playbackRate = rate;
+    sendPartySync('rate', {
+      playing: Boolean(v && !v.paused && !v.ended),
+      playbackRate: rate,
+    });
     bumpHud(true);
   };
 
   const handleSetQuality = (idx: number) => {
     setActiveQuality(idx);
-    if (hlsRef.current) {
-      hlsRef.current.currentLevel = idx;
+    const hls = hlsRef.current;
+    if (hls) {
+      if (idx === -1) {
+        const best = qualityLevels[0];
+        const bestIdx = best ? best.idx : -1;
+        hls.currentLevel = bestIdx;
+        hls.loadLevel = bestIdx;
+        if (best?.height) setCurrentAutoHeight(best.height);
+      } else {
+        hls.currentLevel = idx;
+      }
     }
     bumpHud(true);
   };
@@ -1568,6 +1952,7 @@ export function VideoPlayerDialog({
   };
 
   const handleClose = () => {
+    isUnloadingStreamRef.current = true;
     persistCurrentProgress();
     try {
       screen.orientation?.unlock?.();
@@ -1704,19 +2089,7 @@ export function VideoPlayerDialog({
 
   const handleChatTextChange = (val: string) => {
     setChatDraft(val);
-    const el = chatInputRef.current;
-    if (el) {
-      el.style.height = '';
-      if (val) {
-        const baseH = typingPip ? 36 : 40;
-        const maxH = typingPip ? 54 : 96;
-        const borderY = el.offsetHeight - el.clientHeight;
-        const needed = el.scrollHeight + borderY;
-        if (needed > baseH + 1) {
-          el.style.height = `${Math.min(needed, maxH)}px`;
-        }
-      }
-    }
+    syncChatInputHeight(val);
     if (val.trim().length > 0) {
       emitTyping(true);
       if (typingEmitTimerRef.current) window.clearTimeout(typingEmitTimerRef.current);
@@ -1800,14 +2173,14 @@ export function VideoPlayerDialog({
 
   const handleShareInvite = async () => {
     if (!partySession) return;
-    const nativeShare = (
+    const bridge = (
       window as unknown as {
         VelaAndroid?: { shareText?: (title: string, text: string) => boolean };
       }
-    ).VelaAndroid?.shareText;
-    if (typeof nativeShare === 'function') {
+    ).VelaAndroid;
+    if (bridge && typeof bridge.shareText === 'function') {
       try {
-        if (nativeShare(`Watch Party · ${request?.titleName || 'Luma'}`, partySession.code)) {
+        if (bridge.shareText(`Watch Party · ${request?.titleName || 'Luma'}`, partySession.code)) {
           return;
         }
       } catch {
@@ -2048,16 +2421,60 @@ export function VideoPlayerDialog({
             crossOrigin="anonymous"
             playsInline
             onPlay={() => {
+              const v = videoRef.current;
+              if (
+                isPartyActive &&
+                intendedPlayingRef.current === false &&
+                Date.now() < applyingRemoteUntilRef.current
+              ) {
+                v?.pause();
+                setPlaying(false);
+                return;
+              }
               setPlaying(true);
               setLoading(false);
-              if (isPartyActive && canControlParty && Date.now() >= applyingRemoteUntilRef.current) {
-                sendPartySync('play', { playing: true, position: videoRef.current?.currentTime || 0 });
+              intendedPlayingRef.current = true;
+              if (
+                isPartyActive &&
+                canControlParty &&
+                Date.now() >= applyingRemoteUntilRef.current &&
+                Date.now() >= suppressPlayPauseSyncUntilRef.current
+              ) {
+                sendPartySync('play', { playing: true, position: v?.currentTime || 0 });
               }
               bumpHud();
             }}
             onPause={() => {
+              const v = videoRef.current;
               setPlaying(false);
+              if (
+                isPartyActive &&
+                canControlParty &&
+                !isUnloadingStreamRef.current &&
+                v &&
+                !v.ended &&
+                Date.now() >= applyingRemoteUntilRef.current &&
+                Date.now() >= suppressPlayPauseSyncUntilRef.current
+              ) {
+                intendedPlayingRef.current = false;
+                sendPartySync('pause', { playing: false, position: v.currentTime || 0 });
+              }
               bumpHud(true);
+            }}
+            onSeeked={() => {
+              const v = videoRef.current;
+              if (
+                isPartyActive &&
+                intendedPlayingRef.current === false &&
+                v &&
+                !v.paused
+              ) {
+                v.pause();
+                setPlaying(false);
+              }
+              if (v?.paused) {
+                setLoading(false);
+              }
             }}
             onWaiting={() => setLoading(true)}
             onPlaying={() => setLoading(false)}
@@ -2370,30 +2787,60 @@ export function VideoPlayerDialog({
                       }
                       onPointerDown={() => {
                         if (!guardPartyControl()) return;
+                        scrubbingRef.current = true;
+                        scrubValueRef.current = null;
                         setScrubbing(true);
                         bumpHud(true);
                       }}
                       onPointerUp={(e) => {
-                        if (scrubbing) {
+                        if (scrubbingRef.current || scrubbing) {
+                          scrubbingRef.current = false;
+                          const finalPos = scrubValueRef.current ?? Number(e.currentTarget.value);
+                          scrubValueRef.current = null;
                           setScrubbing(false);
-                          sendPartySync('seek', { position: Number(e.currentTarget.value) });
+                          const v = videoRef.current;
+                          sendPartySync('seek', {
+                            playing: Boolean(v && !v.paused && !v.ended),
+                            position: finalPos,
+                          });
                           bumpHud();
                         }
                       }}
-                      onPointerCancel={() => {
+                      onPointerCancel={(e) => {
+                        const wasScrubbing = scrubbingRef.current || scrubbing;
+                        scrubbingRef.current = false;
+                        const finalPos = scrubValueRef.current;
+                        scrubValueRef.current = null;
                         setScrubbing(false);
+                        if (wasScrubbing && finalPos !== null) {
+                          const v = videoRef.current;
+                          sendPartySync('seek', {
+                            playing: Boolean(v && !v.paused && !v.ended),
+                            position: finalPos ?? Number(e.currentTarget.value),
+                          });
+                        }
                         bumpHud();
                       }}
-                      onBlur={() => setScrubbing(false)}
+                      onBlur={() => {
+                        scrubbingRef.current = false;
+                        scrubValueRef.current = null;
+                        setScrubbing(false);
+                      }}
                       onChange={(e) => {
                         if (!guardPartyControl()) return;
                         const t = Number(e.target.value);
-                        if (videoRef.current) videoRef.current.currentTime = t;
+                        const v = videoRef.current;
+                        if (v) v.currentTime = t;
                         setCurrentTime(t);
-                        if (!scrubbing) {
-                          sendPartySync('seek', { position: t });
+                        if (scrubbingRef.current || scrubbing) {
+                          scrubValueRef.current = t;
+                        } else {
+                          sendPartySync('seek', {
+                            playing: Boolean(v && !v.paused && !v.ended),
+                            position: t,
+                          });
                         }
-                        bumpHud(scrubbing);
+                        bumpHud(scrubbingRef.current || scrubbing);
                       }}
                     />
                   </div>
@@ -3059,6 +3506,15 @@ export function VideoPlayerDialog({
                   const isLastInGroup = Boolean(
                     !nextMsg || nextMsg.system || nextMsg.peerId !== m.peerId
                   );
+                  const activeTypingPeerId = typingPeers.length > 0 ? typingPeers[0].peerId : null;
+                  const followedByTyping = Boolean(
+                    !isOwn &&
+                      idx === partyChat.length - 1 &&
+                      activeTypingPeerId &&
+                      activeTypingPeerId === m.peerId
+                  );
+                  const showMsgAvatar = isLastInGroup && !followedByTyping;
+                  const isMorphingFromTyping = pendingTypingMorphRef.current?.msgId === m.id;
                   const senderAvatar =
                     m.avatar || memberList.find((p) => p.peerId === m.peerId)?.avatar || '';
                   const reactionEntries = Object.entries(m.reactions || {}).filter(
@@ -3071,15 +3527,18 @@ export function VideoPlayerDialog({
                   return (
                     <motion.div
                       key={m.id}
-                      initial={{ opacity: 0, y: 4, scale: 0.94 }}
+                      data-msg-id={m.id}
+                      initial={isMorphingFromTyping ? false : { opacity: 0, y: 4, scale: 0.94 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                       style={{ transformOrigin: isOwn ? 'bottom right' : 'bottom left' }}
                       className={`velaChatMsg${isOwn ? ' own' : partyShowAvatars ? ' hasAvatar' : ''}${
                         isGrouped ? ' grouped' : ''
                       }${isLastInGroup ? ' groupEnd' : ''}${
-                        hasReactions ? ' hasReactions' : ''
-                      }${isTapped ? ' tapped' : ''}${isPickerOpen ? ' pickerOpen' : ''}`}
+                        followedByTyping ? ' followedByTyping' : ''
+                      }${hasReactions ? ' hasReactions' : ''}${
+                        isTapped ? ' tapped' : ''
+                      }${isPickerOpen ? ' pickerOpen' : ''}`}
                       onTouchStart={(e) => {
                         if (e.touches.length !== 1) return;
                         const t = e.touches[0];
@@ -3131,7 +3590,16 @@ export function VideoPlayerDialog({
                           s.el.classList.add('swipeArmed');
                           if (partySwipeHaptics) {
                             try {
-                              navigator.vibrate?.(10);
+                              const bridge = (
+                                window as unknown as {
+                                  VelaAndroid?: { hapticTick?: () => void };
+                                }
+                              ).VelaAndroid;
+                              if (bridge && typeof bridge.hapticTick === 'function') {
+                                bridge.hapticTick();
+                              } else {
+                                navigator.vibrate?.(16);
+                              }
                             } catch {
                             }
                           }
@@ -3176,7 +3644,7 @@ export function VideoPlayerDialog({
 
                       {!isOwn && partyShowAvatars && (
                         <div className="velaMsgAvatarSlot" aria-hidden="true">
-                          {isLastInGroup && (
+                          {showMsgAvatar && (
                             <span
                               className="velaMsgAvatar"
                               style={{
@@ -3224,25 +3692,25 @@ export function VideoPlayerDialog({
                           </div>
                         )}
 
-                        <div className="velaMsgTextRow">
-                          <span className="velaMsgText">{m.text}</span>
-                          <span className="velaMsgTimeInline">
-                            <span>{formatClock(m.ts)}</span>
-                            {isOwn && (() => {
-                              const otherPeers = memberList.filter(
-                                (p) => p.peerId !== partySession.peerId
-                              );
-                              const seenOthers = (m.seenBy || []).filter(
-                                (id) => id !== partySession.peerId
-                              );
-                              const isAllSeen =
-                                otherPeers.length > 0
-                                  ? otherPeers.every((p) => seenOthers.includes(p.peerId))
-                                  : seenOthers.length > 0;
-                              return (
+                        {(() => {
+                          const { lead: msgLead, tail: msgTail, bindTail } = splitMessageTail(m.text);
+                          const otherPeers = memberList.filter(
+                            (p) => p.peerId !== partySession.peerId
+                          );
+                          const seenOthers = (m.seenBy || []).filter(
+                            (id) => id !== partySession.peerId
+                          );
+                          const isAllSeen =
+                            otherPeers.length > 0
+                              ? otherPeers.every((p) => seenOthers.includes(p.peerId))
+                              : seenOthers.length > 0;
+                          const renderTimeMeta = (isPhantom: boolean) => (
+                            <>
+                              <span>{formatClock(m.ts)}</span>
+                              {isOwn && (
                                 <svg
-                                  width="15.75"
-                                  height="13.5"
+                                  width="16"
+                                  height="14"
                                   viewBox="0 0 28 24"
                                   fill="none"
                                   stroke="currentColor"
@@ -3250,15 +3718,32 @@ export function VideoPlayerDialog({
                                   strokeLinecap="round"
                                   strokeLinejoin="round"
                                   className={`velaSeenIcon${isAllSeen ? ' seen' : ''}`}
-                                  aria-label={isAllSeen ? 'Visualizzato' : 'Inviato'}
+                                  aria-hidden={isPhantom ? true : undefined}
+                                  aria-label={isPhantom ? undefined : isAllSeen ? 'Visualizzato' : 'Inviato'}
                                 >
                                   <path d="M18 6 7 17l-5-5" />
                                   <path d="m26 6-11.5 11.5L13 16" />
                                 </svg>
-                              );
-                            })()}
-                          </span>
-                        </div>
+                              )}
+                            </>
+                          );
+                          return (
+                            <div className="velaMsgTextRow">
+                              <span className="velaMsgText">
+                                {msgLead}
+                                <span className={bindTail ? 'velaMsgTail' : 'velaMsgTailLoose'}>
+                                  {msgTail}
+                                  <span className="velaMsgTimePhantom" aria-hidden="true">
+                                    {renderTimeMeta(true)}
+                                  </span>
+                                </span>
+                              </span>
+                              <span className="velaMsgTimeInline">
+                                {renderTimeMeta(false)}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div className="velaMsgActions">
@@ -3349,7 +3834,7 @@ export function VideoPlayerDialog({
                 })
               )}
 
-              <AnimatePresence mode="popLayout" initial={false}>
+              <AnimatePresence initial={false} custom={skipTypingExitPeerRef.current}>
                 {typingPeers.length > 0 && (() => {
                   const activeTyping = typingPeers[0];
                   const lastChatMsg =
@@ -3359,28 +3844,34 @@ export function VideoPlayerDialog({
                       !lastChatMsg.system &&
                       lastChatMsg.peerId === activeTyping.peerId
                   );
-                  const showTypingAvatar = partyShowAvatars && !prevIsSameTyper;
+                  const showTypingAvatar = partyShowAvatars;
                   const typingAvatar =
                     memberList.find((p) => p.peerId === activeTyping.peerId)?.avatar || '';
 
                   return (
                     <motion.div
                       key={`typing-${activeTyping.peerId}`}
-                      className={`velaTypingRow${
-                        showTypingAvatar
-                          ? ' hasAvatar'
-                          : partyShowAvatars
-                            ? ' withAvatarOffset'
-                            : ''
-                      }${prevIsSameTyper ? ' continued' : ''}`}
-                      initial={{ opacity: 0, y: 5, scale: 0.92 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{
-                        opacity: 0,
-                        scale: 0.88,
-                        transition: { duration: 0.13, ease: [0.4, 0, 1, 1] },
+                      className={`velaTypingRow${showTypingAvatar ? ' hasAvatar' : ''}${
+                        prevIsSameTyper ? ' continued' : ''
+                      }`}
+                      variants={{
+                        initial: { opacity: 0, y: 5, scale: 0.9 },
+                        animate: { opacity: 1, y: 0, scale: 1 },
+                        exit: (replacedPeerId: string | null) =>
+                          replacedPeerId === activeTyping.peerId
+                            ? { opacity: 0, transition: { duration: 0 } }
+                            : {
+                                opacity: 0,
+                                scale: 0.88,
+                                height: 0,
+                                marginTop: 0,
+                                transition: { duration: 0.18, ease: [0.4, 0, 0.2, 1] },
+                              },
                       }}
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                       style={{ transformOrigin: 'bottom left' }}
                     >
                       {showTypingAvatar && (
@@ -3408,6 +3899,7 @@ export function VideoPlayerDialog({
                         </div>
                       )}
                       <div
+                        ref={typingBubbleRef}
                         className="velaTypingBubble"
                         aria-label={`${activeTyping.name} sta scrivendo`}
                         style={{ '--typing-dot-color': activeTyping.color } as React.CSSProperties}

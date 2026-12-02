@@ -202,6 +202,8 @@ export function WatchPartyModal({
         peerAvatar: profileAvatar || '',
         hostId: created.hostId,
         allowAllControls,
+        isCreator: true,
+        initialPlaying: false,
       });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Errore nella creazione della stanza');
@@ -250,6 +252,8 @@ export function WatchPartyModal({
         peerAvatar: profileAvatar || '',
         hostId: info.room.hostId,
         allowAllControls: info.room.allowAllControls,
+        isCreator: false,
+        initialPlaying: Boolean(info.room.playing),
       });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Stanza non trovata o scaduta');

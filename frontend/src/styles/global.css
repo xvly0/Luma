@@ -76,7 +76,11 @@ html {
   font-family: var(--font-sans);
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  text-rendering: auto;
+}
+
+svg {
+  shape-rendering: geometricPrecision;
 }
 
 @media (min-width: 768px) {
@@ -5964,6 +5968,7 @@ dialog.playerDialog {
   transform: translate3d(var(--swipe-x, 0px), 0, 0);
   transition:
     transform 0.28s var(--ease-out),
+    border-radius 0.22s var(--ease-out),
     background 0.18s ease,
     border-color 0.18s ease;
 }
@@ -5977,17 +5982,19 @@ dialog.playerDialog {
   pointer-events: none !important;
 }
 
-.velaChatMsg:not(.own):not(.grouped):not(.groupEnd) .velaMsgInner {
+.velaChatMsg:not(.own):not(.grouped):not(.groupEnd) .velaMsgInner,
+.velaChatMsg:not(.own):not(.grouped).followedByTyping .velaMsgInner {
   border-top-left-radius: 5px;
   border-bottom-left-radius: 7px;
 }
 
-.velaChatMsg:not(.own).grouped:not(.groupEnd) .velaMsgInner {
+.velaChatMsg:not(.own).grouped:not(.groupEnd) .velaMsgInner,
+.velaChatMsg:not(.own).grouped.followedByTyping .velaMsgInner {
   border-top-left-radius: 7px;
   border-bottom-left-radius: 7px;
 }
 
-.velaChatMsg:not(.own).grouped.groupEnd .velaMsgInner {
+.velaChatMsg:not(.own).grouped.groupEnd:not(.followedByTyping) .velaMsgInner {
   border-top-left-radius: 7px;
   border-bottom-left-radius: 16px;
 }
@@ -6075,40 +6082,62 @@ dialog.playerDialog {
 }
 
 .velaMsgTextRow {
+  position: relative;
   display: block;
-  min-width: 0;
-}
-
-.velaMsgTextRow::after {
-  content: '';
-  display: block;
-  clear: both;
+  min-width: 100%;
 }
 
 .velaMsgText {
+  display: inline;
   font-size: 13.3px;
   line-height: 1.4;
   color: var(--text-primary);
+  white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
 }
 
-.velaMsgTimeInline {
-  float: right;
-  position: relative;
-  top: 4px;
+.velaMsgTail {
+  white-space: nowrap;
+}
+
+.velaMsgTailLoose {
+  display: inline;
+}
+
+.velaMsgTimePhantom {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   min-height: 14px;
-  margin: 6px -1px -2px 8px;
+  margin-left: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9.8px;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  vertical-align: baseline;
+}
+
+.velaMsgTimeInline {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
   color: rgba(245, 246, 250, 0.5);
   white-space: nowrap;
   line-height: 1;
+  pointer-events: none;
 }
 
 .velaChatMsg.own .velaMsgTimeInline {
@@ -6306,8 +6335,13 @@ dialog.playerDialog {
   position: relative;
   z-index: 0;
   align-self: flex-start;
-  margin-top: 2px;
+  margin-top: 0;
   pointer-events: none;
+  overflow: visible;
+}
+
+.velaTypingRow.continued {
+  margin-top: -5.5px;
 }
 
 .velaTypingRow.hasAvatar {
@@ -6330,15 +6364,15 @@ dialog.playerDialog {
   justify-content: center;
   height: 36px;
   padding: 0 14px;
-  border-radius: 16px;
-  border-bottom-left-radius: 5px;
+  border-radius: 18px;
   background: var(--bg-surface);
   border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
 }
 
 .velaTypingRow.continued .velaTypingBubble {
   border-radius: 16px;
-  border-top-left-radius: 5px;
+  border-top-left-radius: 7px;
 }
 
 .velaTypingName {
@@ -6699,7 +6733,6 @@ dialog.playerDialog {
 
 .playerWorkspace.isTypingPip .velaChatMessages {
   padding: 6px 12px 4px;
-  gap: 6px;
 }
 
 .playerWorkspace.isTypingPip .velaReplyBar {
@@ -7407,44 +7440,106 @@ dialog.playerDialog {
 }
 
 .syncCardBlock {
-  padding: 16px 18px 18px;
+  padding: 16px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 13px;
 }
 
-.syncStatusRow {
+.syncHeaderRow {
   display: flex;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
 }
 
-.syncStatusDot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  margin-top: 5px;
+.syncHeaderLeft {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.syncIconTile {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: rgba(245, 246, 250, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  background: #34d399;
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.55);
+}
+
+.syncIconTile.active {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: #34d399;
 }
 
 .syncStatusCopy {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
+}
+
+.syncStatusTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.syncStatusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.65);
 }
 
 .syncStatusTitle {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
+  line-height: 1.25;
 }
 
 .syncStatusSub {
-  font-size: 12.2px;
-  line-height: 1.42;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--text-muted);
+}
+
+.syncMetaStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.syncMetaPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: rgba(245, 246, 250, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.syncMetaPill.isLive {
+  background: rgba(52, 211, 153, 0.08);
+  border-color: rgba(52, 211, 153, 0.22);
+  color: #6ee7b7;
 }
 
 .syncPrimaryBtn {
@@ -7587,18 +7682,18 @@ dialog.playerDialog {
 }
 
 .syncUnlinkBtn {
-  align-self: flex-start;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 10px;
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid rgba(255, 107, 120, 0.24);
   background: rgba(255, 107, 120, 0.08);
   color: #ff8a95;
-  font-size: 12.2px;
+  font-size: 11.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   transition:
     transform 0.22s var(--ease-out),
@@ -7775,6 +7870,96 @@ dialog.playerDialog {
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
+}
+
+.avatarGalleryBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.avatarGalleryBtn.hasCustom {
+  border-color: color-mix(in srgb, var(--accent-red) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 10%, var(--bg-surface));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .avatarGalleryBtn:hover:not(:disabled) {
+    border-color: var(--glass-border-strong);
+    background: color-mix(in srgb, #ffffff 4%, var(--bg-surface));
+  }
+}
+
+.avatarGalleryThumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.avatarGalleryThumbImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatarGalleryMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.avatarGalleryTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.avatarGallerySub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.avatarGalleryBadge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-red);
+  color: var(--accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.avatarGalleryError {
+  margin: -4px 2px 10px;
+  font-size: 12px;
+  color: #ff8a93;
+  flex-shrink: 0;
 }
 
 .avatarListScroller {

@@ -191,6 +191,8 @@ export interface WatchPartySession {
   peerAvatar?: string;
   hostId: string;
   allowAllControls: boolean;
+  isCreator?: boolean;
+  initialPlaying?: boolean;
 }
 
 export type NavTab = 'home' | 'news' | 'explore' | 'library' | 'search';

@@ -10,11 +10,13 @@ import {
   Download,
   Link2,
   Loader2,
+  Lock,
   Palette,
   Pipette,
   PlayCircle,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Shuffle,
   Trash2,
   Unlink,
@@ -921,7 +923,7 @@ export function SettingsView({
                     </AnimatePresence>
 
                     <p className="profileFieldHint">
-                      Viene usato automaticamente in chat e nelle stanze Watch Party.
+                      Viene usato automaticamente nelle stanze Watch Party.
                     </p>
                   </div>
                 </div>
@@ -931,21 +933,61 @@ export function SettingsView({
                     <div className="settingsEyebrow">Sincronizzazione dispositivi</div>
                     <div className="settingsCard">
                       <div className="syncCardBlock">
-                        {syncLinked ? (
-                          <div className="syncStatusRow">
-                            <span className="syncStatusDot" aria-hidden="true" />
+                        <div className="syncHeaderRow">
+                          <div className="syncHeaderLeft">
+                            <span
+                              className={`syncIconTile${syncLinked ? ' active' : ''}`}
+                              aria-hidden="true"
+                            >
+                              {syncLinked ? (
+                                <ShieldCheck size={18} strokeWidth={2.1} />
+                              ) : (
+                                <Link2 size={18} strokeWidth={2.1} />
+                              )}
+                            </span>
                             <div className="syncStatusCopy">
-                              <span className="syncStatusTitle">Sincronizzazione attiva</span>
+                              <span className="syncStatusTitleRow">
+                                <span className="syncStatusTitle">
+                                  {syncLinked ? 'Sincronizzazione attiva' : 'Collega PC e Android'}
+                                </span>
+                                {syncLinked && <span className="syncStatusDot" aria-hidden="true" />}
+                              </span>
                               <span className="syncStatusSub">
-                                Profilo, liste e avanzamenti si aggiornano automaticamente tra i tuoi dispositivi.
+                                {syncLinked
+                                  ? 'Profilo, liste e avanzamenti si aggiornano in tempo reale.'
+                                  : 'Sincronizza profilo, liste e riproduzione senza account.'}
                               </span>
                             </div>
                           </div>
-                        ) : (
-                          <div className="syncStatusCopy">
-                            <span className="syncStatusTitle">Collega PC e Android</span>
-                            <span className="syncStatusSub">
-                              Sincronizza profilo, liste e riproduzione senza account con un codice monouso cifrato end-to-end.
+
+                          {syncLinked && onUnlinkSync && (
+                            <button
+                              type="button"
+                              className="syncUnlinkBtn tapScaleBtn"
+                              aria-label="Scollega questo dispositivo"
+                              title="Scollega questo dispositivo"
+                              onClick={() => {
+                                setPairCodeData(null);
+                                setSyncError('');
+                                onUnlinkSync();
+                                showToast('Dispositivo scollegato');
+                              }}
+                            >
+                              <Unlink size={13} strokeWidth={2.2} />
+                              <span>Scollega</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {syncLinked && (
+                          <div className="syncMetaStrip">
+                            <span className="syncMetaPill">
+                              <Lock size={11} strokeWidth={2.3} aria-hidden="true" />
+                              <span>Cifrata E2E</span>
+                            </span>
+                            <span className="syncMetaPill isLive">
+                              <RefreshCw size={11} strokeWidth={2.3} aria-hidden="true" />
+                              <span>Automatica</span>
                             </span>
                           </div>
                         )}
@@ -1004,7 +1046,7 @@ export function SettingsView({
 
                         {!syncLinked && (
                           <>
-                            <div className="settingsDivider" style={{ margin: '4px 0' }} />
+                            <div className="settingsDivider" style={{ margin: '2px 0' }} />
                             <form className="syncClaimBlock" onSubmit={handleClaimCodeSubmit}>
                               <span className="profileFieldLabel">Hai già un codice?</span>
                               <div className="syncClaimRow">
@@ -1035,22 +1077,6 @@ export function SettingsView({
                         )}
 
                         {syncError && <p className="syncErrorText">{syncError}</p>}
-
-                        {syncLinked && onUnlinkSync && (
-                          <button
-                            type="button"
-                            className="syncUnlinkBtn tapScaleBtn"
-                            onClick={() => {
-                              setPairCodeData(null);
-                              setSyncError('');
-                              onUnlinkSync();
-                              showToast('Dispositivo scollegato');
-                            }}
-                          >
-                            <Unlink size={14} />
-                            <span>Scollega questo dispositivo</span>
-                          </button>
-                        )}
                       </div>
                     </div>
                   </>
@@ -1481,9 +1507,25 @@ export function SettingsView({
                       role="switch"
                       aria-checked={settings.partySwipeHaptics}
                       className={`toggleSwitch${settings.partySwipeHaptics ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ partySwipeHaptics: !settings.partySwipeHaptics })
-                      }
+                      onClick={() => {
+                        const next = !settings.partySwipeHaptics;
+                        onUpdateSettings({ partySwipeHaptics: next });
+                        if (next) {
+                          try {
+                            const bridge = (
+                              window as unknown as {
+                                VelaAndroid?: { hapticTick?: () => void };
+                              }
+                            ).VelaAndroid;
+                            if (bridge && typeof bridge.hapticTick === 'function') {
+                              bridge.hapticTick();
+                            } else {
+                              navigator.vibrate?.(16);
+                            }
+                          } catch {
+                          }
+                        }
+                      }}
                     >
                       <span className="toggleThumb" />
                     </button>

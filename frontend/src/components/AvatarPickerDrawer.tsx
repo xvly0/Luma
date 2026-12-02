@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, Search, Trash2, X } from 'lucide-react';
+import { Check, ImagePlus, Loader2, Search, Trash2, X } from 'lucide-react';
 import { AVATAR_CATALOG } from '../data/avatarCatalog';
+import { processCustomAvatarFile } from '../utils/avatarCache';
 
 interface AvatarPickerDrawerProps {
   open: boolean;
@@ -17,11 +18,17 @@ export function AvatarPickerDrawer({
   onClose,
 }: AvatarPickerDrawerProps) {
   const [query, setQuery] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const isCustomPhoto = Boolean(selectedUrl && selectedUrl.startsWith('data:image/'));
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    setUploadErr('');
+    setUploading(false);
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -138,6 +145,69 @@ export function AvatarPickerDrawer({
                 </button>
               )}
             </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setUploading(true);
+                setUploadErr('');
+                try {
+                  const dataUrl = await processCustomAvatarFile(file);
+                  onSelect(dataUrl);
+                  onClose();
+                } catch (err: unknown) {
+                  setUploadErr(
+                    err instanceof Error ? err.message : 'Impossibile caricare la foto'
+                  );
+                } finally {
+                  setUploading(false);
+                }
+              }}
+            />
+
+            <button
+              type="button"
+              className={`avatarGalleryBtn tapScaleBtn${isCustomPhoto ? ' hasCustom' : ''}`}
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <span className="avatarGalleryThumb" aria-hidden="true">
+                {uploading ? (
+                  <Loader2 size={18} className="spin" />
+                ) : isCustomPhoto ? (
+                  <img src={selectedUrl} alt="" className="avatarGalleryThumbImg" />
+                ) : (
+                  <ImagePlus size={18} strokeWidth={2} />
+                )}
+              </span>
+              <span className="avatarGalleryMeta">
+                <span className="avatarGalleryTitle">
+                  {uploading
+                    ? 'Ottimizzazione foto…'
+                    : isCustomPhoto
+                      ? 'Cambia foto dalla galleria'
+                      : 'Scegli dalla galleria'}
+                </span>
+                <span className="avatarGallerySub">
+                  {isCustomPhoto
+                    ? 'Foto personalizzata attiva'
+                    : 'Usa una foto personalizzata dal dispositivo'}
+                </span>
+              </span>
+              {isCustomPhoto && !uploading && (
+                <span className="avatarGalleryBadge" aria-hidden="true">
+                  <Check size={12} strokeWidth={3} />
+                </span>
+              )}
+            </button>
+
+            {uploadErr && <p className="avatarGalleryError">{uploadErr}</p>}
 
             <div ref={listRef} className="avatarListScroller">
               {filteredCatalog.length === 0 ? (
