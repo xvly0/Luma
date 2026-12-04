@@ -740,6 +740,17 @@ export class WatchPartyRoom extends DurableObject {
         return jsonResponse({ error: "Dati stanza incompleti" }, 400, origin);
       }
 
+      if (body.ifNotExists) {
+        const existingRoom = this.getRoomRow();
+        if (existingRoom) {
+          const activeMembers = this.getMembers(existingRoom.hostId, true);
+          const isRecentRoom = Date.now() - existingRoom.createdAt < 2 * 60 * 60 * 1000;
+          if (activeMembers.length > 0 || isRecentRoom) {
+            return jsonResponse({ error: "Codice stanza già in uso", collision: true }, 409, origin);
+          }
+        }
+      }
+
       const now = Date.now();
       this.ctx.storage.sql.exec("DELETE FROM chat_messages; DELETE FROM room_peers; DELETE FROM pending_disconnects; DELETE FROM room_avatars;");
       this.ctx.storage.sql.exec(
@@ -889,6 +900,7 @@ export class WatchPartyRoom extends DurableObject {
       }
 
       const chat = this.getChatHistory();
+      const roomAvatars = Object.fromEntries(this.getCustomAvatarMap());
 
       server.send(
         JSON.stringify({
@@ -903,6 +915,7 @@ export class WatchPartyRoom extends DurableObject {
           updatedAt: room.updatedAt,
           serverTime: Date.now(),
           members: updatedMembers,
+          roomAvatars,
           chat,
         })
       );
@@ -1055,12 +1068,16 @@ export class WatchPartyRoom extends DurableObject {
           text: String(msg.replyTo.text || "").trim().slice(0, 140),
         };
       }
+      const resolvedAvatar = this.getPeerAvatar(att.peerId, att.avatar);
+      // Avoid duplicating multi-kilobyte base64 data URIs on every chat row/broadcast;
+      // clients resolve custom data: avatars via memberList / roomAvatars keyed by peerId.
+      const compactMsgAvatar = resolvedAvatar.startsWith("data:") ? "" : resolvedAvatar;
       const chatMsg = {
         id: `msg-${now}-${Math.random().toString(36).slice(2, 7)}`,
         peerId: att.peerId,
         name: att.name,
         color: att.color,
-        avatar: this.getPeerAvatar(att.peerId, att.avatar),
+        avatar: compactMsgAvatar,
         text,
         system: false,
         replyTo,
@@ -1406,18 +1423,25 @@ export default {
         return jsonResponse({ error: "JSON non valido" }, 400, origin);
       }
 
-      const code = generateRoomCode(5);
-      const stub = env.PARTY_ROOMS.getByName(code);
-      return stub.fetch(
-        new Request("https://do.internal/init", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Origin: origin,
-          },
-          body: JSON.stringify({ ...body, code }),
-        })
-      );
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = generateRoomCode(5);
+        const stub = env.PARTY_ROOMS.getByName(code);
+        const res = await stub.fetch(
+          new Request("https://do.internal/init", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Origin: origin,
+            },
+            body: JSON.stringify({ ...body, code, ifNotExists: attempt < 4 }),
+          })
+        );
+        if (res.status === 409 && attempt < 4) {
+          continue;
+        }
+        return res;
+      }
+      return jsonResponse({ error: "Impossibile generare un codice stanza libero" }, 503, origin);
     }
 
     const infoMatch = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);

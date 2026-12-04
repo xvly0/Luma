@@ -184,7 +184,32 @@ export function SettingsView({
   const [claimInput, setClaimInput] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [syncError, setSyncError] = useState('');
+  const [confirmAction, setConfirmAction] = useState<null | 'searches' | 'history' | 'unlink'>(null);
+  const confirmTimerRef = useRef<number | null>(null);
   const lastPairedNonceRef = useRef(syncPairedNonce);
+
+  const armConfirm = (kind: 'searches' | 'history' | 'unlink') => {
+    if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+    setConfirmAction(kind);
+    confirmTimerRef.current = window.setTimeout(() => {
+      confirmTimerRef.current = null;
+      setConfirmAction(null);
+    }, 4000);
+  };
+
+  const clearConfirm = () => {
+    if (confirmTimerRef.current) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+    setConfirmAction(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
   const cachedProfileAvatar = useCachedAvatarSrc(settings.profileAvatar);
   const matchedNamePreset = NAME_COLOR_PRESETS.find((c) => c.id === settings.profileNameColor);
   const isCustomNameColor = Boolean(settings.profileNameColor && !matchedNamePreset);
@@ -210,6 +235,7 @@ export function SettingsView({
 
   useEffect(() => {
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    clearConfirm();
     if (subRoute !== 'profile') {
       setNameColorOpen(false);
       setSyncError('');
@@ -437,6 +463,7 @@ export function SettingsView({
     const bPref = byteSize(settings) + byteSize(getRecentSearches());
     const total = Math.max(1, bList + bHist + bFav + bPref);
     const epCount = Object.keys(episodeProgress).length;
+    const histCount = continueList.length + epCount;
     return {
       total,
       segments: [
@@ -444,28 +471,28 @@ export function SettingsView({
           id: 'list',
           color: '#38bdf8',
           label: 'La mia lista',
-          detail: `${myList.length} titoli · ${formatKb(bList)}`,
+          detail: `${myList.length} ${myList.length === 1 ? 'titolo' : 'titoli'} · ${formatKb(bList)}`,
           pct: Math.max(bList > 2 ? 6 : 2, (bList / total) * 100),
         },
         {
           id: 'history',
           color: '#a78bfa',
           label: 'Cronologia & episodi',
-          detail: `${continueList.length + epCount} voci · ${formatKb(bHist)}`,
+          detail: `${histCount} ${histCount === 1 ? 'voce' : 'voci'} · ${formatKb(bHist)}`,
           pct: Math.max(bHist > 4 ? 6 : 2, (bHist / total) * 100),
         },
         {
           id: 'favorites',
           color: '#fb7185',
           label: 'Preferiti',
-          detail: `${favorites.length} titoli · ${formatKb(bFav)}`,
+          detail: `${favorites.length} ${favorites.length === 1 ? 'titolo' : 'titoli'} · ${formatKb(bFav)}`,
           pct: Math.max(bFav > 2 ? 6 : 2, (bFav / total) * 100),
         },
         {
           id: 'prefs',
           color: '#34d399',
           label: 'Ricerche & preferenze',
-          detail: `${recentCount} ricerche · ${formatKb(bPref)}`,
+          detail: `${recentCount} ${recentCount === 1 ? 'ricerca' : 'ricerche'} · ${formatKb(bPref)}`,
           pct: Math.max(6, (bPref / total) * 100),
         },
       ],
@@ -559,14 +586,15 @@ export function SettingsView({
 
       <div ref={scrollerRef} className="detailScroller">
         <div className="viewShell settingsShell settingsPageInner">
-          <AnimatePresence mode="wait" initial={false}>
+          <div className="settingsRouteStage">
+          <AnimatePresence mode="popLayout" initial={false}>
             {subRoute === null && (
               <motion.div
                 key="settings-hub"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: -16 }}
+                initial={{ opacity: 0, x: -14 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -16 }}
+                exit={{ opacity: 0, x: -14, transition: { duration: 0.16, ease: 'easeOut' } }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsEyebrow">Profilo</div>
@@ -710,10 +738,10 @@ export function SettingsView({
               <motion.div
                 key="settings-sub-profile"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: 22 }}
+                initial={{ opacity: 0, x: 18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 22 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsCard profileEditorCard">
                   <div className="profileAvatarStage">
@@ -963,10 +991,15 @@ export function SettingsView({
                           {syncLinked && onUnlinkSync && (
                             <button
                               type="button"
-                              className="syncUnlinkBtn tapScaleBtn"
+                              className={`syncUnlinkBtn tapScaleBtn${confirmAction === 'unlink' ? ' isConfirming' : ''}`}
                               aria-label="Scollega questo dispositivo"
                               title="Scollega questo dispositivo"
                               onClick={() => {
+                                if (confirmAction !== 'unlink') {
+                                  armConfirm('unlink');
+                                  return;
+                                }
+                                clearConfirm();
                                 setPairCodeData(null);
                                 setSyncError('');
                                 onUnlinkSync();
@@ -974,7 +1007,7 @@ export function SettingsView({
                               }}
                             >
                               <Unlink size={13} strokeWidth={2.2} />
-                              <span>Scollega</span>
+                              <span>{confirmAction === 'unlink' ? 'Conferma?' : 'Scollega'}</span>
                             </button>
                           )}
                         </div>
@@ -1088,10 +1121,10 @@ export function SettingsView({
               <motion.div
                 key="settings-sub-appearance"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: 22 }}
+                initial={{ opacity: 0, x: 18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 22 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsCard">
                   <div className="settingsCardBlock">
@@ -1289,10 +1322,10 @@ export function SettingsView({
               <motion.div
                 key="settings-sub-playback"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: 22 }}
+                initial={{ opacity: 0, x: 18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 22 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsCard">
                   <div className="settingsRow">
@@ -1423,10 +1456,10 @@ export function SettingsView({
               <motion.div
                 key="settings-sub-party"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: 22 }}
+                initial={{ opacity: 0, x: 18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 22 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsCard">
                   <div className="settingsRow">
@@ -1560,10 +1593,10 @@ export function SettingsView({
               <motion.div
                 key="settings-sub-data"
                 className="settingsRoutePane"
-                initial={{ opacity: 0, x: 22 }}
+                initial={{ opacity: 0, x: 18 }}
                 animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 22 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               >
                 <div className="settingsCard settingsStorageCard">
                   <div className="settingsStorageHead">
@@ -1629,30 +1662,48 @@ export function SettingsView({
                 <div className="settingsPillStack">
                   <button
                     type="button"
-                    className="settingsPillActionBtn danger tapScaleBtn"
+                    className={`settingsPillActionBtn danger tapScaleBtn${confirmAction === 'searches' ? ' isConfirming' : ''}`}
                     disabled={recentCount === 0}
                     onClick={() => {
+                      if (confirmAction !== 'searches') {
+                        armConfirm('searches');
+                        return;
+                      }
+                      clearConfirm();
                       onClearSearches();
                       setRecentCount(0);
                       showToast('Ricerche recenti svuotate');
                     }}
                   >
                     <Trash2 size={16} strokeWidth={2.1} />
-                    <span>Svuota ricerche recenti</span>
+                    <span>
+                      {confirmAction === 'searches'
+                        ? 'Tocca di nuovo per svuotare le ricerche'
+                        : 'Svuota ricerche recenti'}
+                    </span>
                   </button>
                   <button
                     type="button"
-                    className="settingsPillActionBtn danger tapScaleBtn"
+                    className={`settingsPillActionBtn danger tapScaleBtn${confirmAction === 'history' ? ' isConfirming' : ''}`}
                     disabled={
                       continueList.length === 0 && Object.keys(episodeProgress).length === 0
                     }
                     onClick={() => {
+                      if (confirmAction !== 'history') {
+                        armConfirm('history');
+                        return;
+                      }
+                      clearConfirm();
                       onClearHistory();
                       showToast('Cronologia azzerata');
                     }}
                   >
                     <Trash2 size={16} strokeWidth={2.1} />
-                    <span>Azzera cronologia di visione</span>
+                    <span>
+                      {confirmAction === 'history'
+                        ? 'Tocca di nuovo per azzerare la cronologia'
+                        : 'Azzera cronologia di visione'}
+                    </span>
                   </button>
                 </div>
 
@@ -1720,6 +1771,7 @@ export function SettingsView({
               </motion.div>
             )}
           </AnimatePresence>
+          </div>
         </div>
       </div>
 

@@ -1,0 +1,30 @@
+/* ============================================================================
+   Luma Christmas Seasonal Touches (December)
+   Isolated styles for Watch Party chat composer snow overlay.
+   Remove or disable import in VideoPlayerDialog.tsx to turn off completely.
+   ============================================================================ */
+
+.velaChatInputBar.hasChristmasSnow {
+  position: relative;
+  overflow: visible;
+}
+
+/* Falling Snow + Accumulating Snowdrifts above input & send button */
+.christmasSnowOverlay {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: visible;
+  contain: layout;
+}
+
+.christmasSnowOverlay canvas {
+  pointer-events: none;
+  position: absolute;
+  display: block;
+}
+
+.velaChatInputBar.hasChristmasSnow .velaSendBtn {
+  position: relative;
+}

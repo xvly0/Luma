@@ -270,12 +270,19 @@ class MainActivity : AppCompatActivity() {
                 override fun handleOnBackPressed() {
                     if (isCustomFullscreen) {
                         exitCustomFullscreen()
-                    } else if (webView.canGoBack()) {
-                        webView.goBack()
-                    } else {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                        isEnabled = true
+                        return
+                    }
+                    webView.evaluateJavascript(
+                        "(function(){ return typeof window.__lumaHandleBack === 'function' && window.__lumaHandleBack() === true; })()"
+                    ) { result ->
+                        if (result == "true") return@evaluateJavascript
+                        if (webView.canGoBack()) {
+                            webView.goBack()
+                        } else {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                            isEnabled = true
+                        }
                     }
                 }
             }

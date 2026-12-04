@@ -28,7 +28,7 @@ export function fetchHome(filter: MediaFilter = 'all', signal?: AbortSignal): Pr
 }
 
 export function searchCatalog(
-  params: { q?: string; type?: MediaFilter; genre?: number | null; page?: number },
+  params: { q?: string; type?: MediaFilter; genre?: number | null; page?: number; sort?: string },
   signal?: AbortSignal
 ): Promise<SearchResponse> {
   const sp = new URLSearchParams();
@@ -36,6 +36,7 @@ export function searchCatalog(
   if (params.type && params.type !== 'all') sp.set('type', params.type);
   if (params.genre) sp.set('genre', String(params.genre));
   if (params.page && params.page > 1) sp.set('page', String(params.page));
+  if (params.sort && params.sort !== 'views') sp.set('sort', params.sort);
   return requestJson<SearchResponse>(`/api/search?${sp.toString()}`, signal);
 }
 

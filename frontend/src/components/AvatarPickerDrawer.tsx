@@ -3,6 +3,53 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ImagePlus, Loader2, Search, Trash2, X } from 'lucide-react';
 import { AVATAR_CATALOG } from '../data/avatarCatalog';
 import { processCustomAvatarFile } from '../utils/avatarCache';
+import { registerBackHandler } from '../utils/backGuard';
+
+const AvatarOptionTile = React.memo(function AvatarOptionTile({
+  name,
+  url,
+  selected,
+  onPick,
+}: {
+  name: string;
+  url: string;
+  selected: boolean;
+  onPick: (url: string) => void;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return null;
+  }
+
+  return (
+    <button
+      type="button"
+      className={`avatarOptBtn${selected ? ' selected' : ''}${!loaded ? ' isLoading' : ''}`}
+      title={name}
+      aria-label={`Seleziona ${name}`}
+      onClick={() => onPick(url)}
+    >
+      {!loaded && <span className="avatarOptSkeleton skeleton" aria-hidden="true" />}
+      <img
+        src={url}
+        alt={name}
+        className={`avatarOptImg${loaded ? ' isLoaded' : ''}`}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+      />
+      {selected && (
+        <span className="avatarOptCheck" aria-hidden="true">
+          <Check size={12} strokeWidth={3} />
+        </span>
+      )}
+    </button>
+  );
+});
 
 interface AvatarPickerDrawerProps {
   open: boolean;
@@ -51,7 +98,9 @@ export function AvatarPickerDrawer({
     window.addEventListener('keydown', onKey, true);
     document.addEventListener('touchmove', blockTouchScroll, { passive: false });
     document.addEventListener('wheel', blockWheel, { passive: false });
+    const unregBack = registerBackHandler(onClose);
     return () => {
+      unregBack();
       window.removeEventListener('keydown', onKey, true);
       document.removeEventListener('touchmove', blockTouchScroll);
       document.removeEventListener('wheel', blockWheel);
@@ -217,36 +266,18 @@ export function AvatarPickerDrawer({
                   <div key={group.category} className="avatarCatSection">
                     <div className="avatarCatLabel">{group.category}</div>
                     <div className="avatarGrid">
-                      {group.items.map((item) => {
-                        const isSelected = selectedUrl === item.url;
-                        return (
-                          <button
-                            key={item.url}
-                            type="button"
-                            className={`avatarOptBtn${isSelected ? ' selected' : ''}`}
-                            title={item.name}
-                            aria-label={`Seleziona ${item.name}`}
-                            onClick={() => {
-                              onSelect(item.url);
-                              onClose();
-                            }}
-                          >
-                            <img
-                              src={item.url}
-                              alt={item.name}
-                              className="avatarOptImg"
-                              loading="lazy"
-                              decoding="async"
-                              draggable={false}
-                            />
-                            {isSelected && (
-                              <span className="avatarOptCheck" aria-hidden="true">
-                                <Check size={12} strokeWidth={3} />
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                      {group.items.map((item) => (
+                        <AvatarOptionTile
+                          key={item.url}
+                          name={item.name}
+                          url={item.url}
+                          selected={selectedUrl === item.url}
+                          onPick={(u) => {
+                            onSelect(u);
+                            onClose();
+                          }}
+                        />
+                      ))}
                     </div>
                   </div>
                 ))

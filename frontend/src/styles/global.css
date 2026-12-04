@@ -28,8 +28,9 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
 
-  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
-  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Instrument Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -127,6 +128,15 @@ button {
   cursor: pointer;
   background: none;
   border: none;
+}
+
+button:focus,
+button:focus-visible,
+a:focus,
+a:focus-visible,
+[tabindex]:focus,
+[tabindex]:focus-visible {
+  outline: none;
 }
 
 img {
@@ -800,7 +810,7 @@ img {
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.24);
   overflow: hidden;
-  transition: width 0.46s var(--ease-out), background 0.38s ease;
+  transition: width 0.32s var(--ease-out), background 0.28s ease;
 }
 
 .heroDot.active {
@@ -808,12 +818,40 @@ img {
   background: rgba(255, 255, 255, 0.28);
 }
 
+@keyframes heroDotProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.heroDotFillWrap {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
 .heroDotFill {
   position: absolute;
   inset: 0;
   background: #ffffff;
   transform-origin: left center;
+  will-change: transform;
   border-radius: var(--radius-pill);
+}
+
+.heroDotFill.isRunning {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: heroDotProgress var(--hero-slide-ms, 8500ms) linear forwards;
+    animation-play-state: running;
+  }
+}
+
+.heroDotFill.isRunning.isPaused {
+  animation-play-state: paused;
 }
 
 .pageContainer {
@@ -888,11 +926,17 @@ img {
   background: var(--bg-surface);
   border: 1px solid var(--glass-border);
   color: rgba(245, 246, 250, 0.72);
-  transition: background 0.22s ease, color 0.22s ease;
+  transition: background 0.22s ease, color 0.22s ease, opacity 0.22s ease;
+}
+
+.rowNavBtn:disabled {
+  opacity: 0.28;
+  cursor: default;
+  pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .rowNavBtn:hover {
+  .rowNavBtn:hover:not(:disabled) {
     background: var(--bg-surface-hover);
     color: #ffffff;
   }
@@ -2304,6 +2348,10 @@ img {
   box-shadow: 0 0 10px rgba(34, 197, 94, 0.65);
 }
 
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
 .spinSlow {
   animation: spin 0.9s linear infinite;
 }
@@ -3692,11 +3740,13 @@ dialog.playerDialog {
   text-align: center;
   pointer-events: none;
   z-index: 8;
-  transition: bottom 0.28s var(--ease-out);
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.28s var(--ease-out);
+  will-change: transform;
 }
 
 .velaSubtitleLayer.hudRaised {
-  bottom: calc(104px + var(--safe-bottom));
+  transform: translate3d(0, -80px, 0);
 }
 
 .velaSubtitleLine {
@@ -4134,7 +4184,7 @@ dialog.playerDialog {
   display: flex;
   flex-direction: column;
   transform: translate3d(0, 0, 0);
-  transition: transform 0.3s var(--ease-out), padding-bottom 0.34s var(--ease-out);
+  transition: transform 0.3s var(--ease-out);
 }
 
 .playerHud.hidden .sincroBottomOverlay {
@@ -4148,33 +4198,33 @@ dialog.playerDialog {
 }
 
 .sincroProgressRow {
-  --track-h: 4px;
+  --track-scale: 1;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
 .sincroProgressRow.isScrubbing {
-  --track-h: 6px;
+  --track-scale: 1.5;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .sincroProgressRow:has(.sincroRangeWrap:hover) {
-    --track-h: 5.5px;
+    --track-scale: 1.38;
   }
 }
 
 .velaTimeElapsed {
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: rgba(255, 255, 255, 0.9);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
   white-space: nowrap;
   flex-shrink: 0;
-  min-width: 34px;
+  min-width: 38px;
 }
 
 .sincroRangeWrap {
@@ -4185,19 +4235,21 @@ dialog.playerDialog {
   align-items: center;
 }
 
-/* Pill-rounded visual track, buffered bar, and accent fill (no sharp vertical | cuts!) */
+/* Pill-rounded visual track, buffered bar, and accent fill (GPU scaleY only!) */
 .velaRangeTrackVisual {
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
-  height: var(--track-h, 4px);
-  transform: translateY(-50%);
+  height: 4px;
+  transform: translate3d(0, -50%, 0) scaleY(var(--track-scale, 1));
+  transform-origin: center center;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.2);
   overflow: hidden;
   pointer-events: none;
-  transition: height 0.16s ease;
+  transition: transform 0.16s var(--ease-out);
+  will-change: transform;
 }
 
 .velaRangeBuffered {
@@ -4228,9 +4280,9 @@ dialog.playerDialog {
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: #ffffff;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
@@ -4241,7 +4293,7 @@ dialog.playerDialog {
 
 .playerRange {
   --slider-track-size: 4px;
-  --slider-thumb-size: 12px;
+  --slider-thumb-size: 14px;
   --slider-track-radius: 999px;
   --slider-thumb-radius: 50%;
   --slider-track-color: rgba(255, 255, 255, 0.16);
@@ -4266,18 +4318,6 @@ dialog.playerDialog {
   touch-action: none;
 }
 
-.sincroProgressRow.isScrubbing .playerRange {
-  --slider-track-size: 6px;
-  --slider-thumb-size: 15px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .sincroRangeWrap:hover .playerRange {
-    --slider-track-size: 5.5px;
-    --slider-thumb-size: 14px;
-  }
-}
-
 @supports not (opacity: progress(1, 0, 100)) {
   .playerRange {
     --slider-progress: calc(
@@ -4288,9 +4328,7 @@ dialog.playerDialog {
 }
 
 .playerRange:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 4px;
-  border-radius: 6px;
+  outline: none;
 }
 
 .playerRange {
@@ -4303,7 +4341,6 @@ dialog.playerDialog {
   border: 0;
   border-radius: var(--slider-track-radius);
   background: transparent;
-  transition: height 0.16s ease;
 }
 
 .playerRange::-webkit-slider-thumb {
@@ -4318,17 +4355,13 @@ dialog.playerDialog {
   box-shadow: none;
   opacity: 0;
   transform: scale(0.45);
-  transition:
-    opacity 0.16s ease,
-    transform 0.16s var(--ease-out),
-    width 0.16s ease,
-    height 0.16s ease,
-    margin-block-start 0.16s ease;
+  transition: opacity 0.16s ease, transform 0.16s var(--ease-out);
+  will-change: transform, opacity;
 }
 
 .sincroProgressRow.isScrubbing .playerRange::-webkit-slider-thumb {
   opacity: 1;
-  transform: scale(1);
+  transform: scale(1.08);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -4376,16 +4409,16 @@ dialog.playerDialog {
 }
 
 .sincroTimeCode {
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: rgba(255, 255, 255, 0.68);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
   white-space: nowrap;
   flex-shrink: 0;
-  min-width: 34px;
+  min-width: 38px;
   text-align: right;
   padding: 2px 0;
   transition: color 0.18s ease;
@@ -4435,8 +4468,7 @@ dialog.playerDialog {
 }
 
 .sincroCtrlBtn:focus-visible {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
+  outline: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -4857,16 +4889,29 @@ dialog.playerDialog {
   }
 }
 
+:where(.skeleton) {
+  position: relative;
+}
+
 .skeleton {
+  overflow: hidden;
   background-color: rgba(255, 255, 255, 0.075);
-  background-image: linear-gradient(
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
     105deg,
-    rgba(255, 255, 255, 0) 26%,
-    rgba(255, 255, 255, 0.16) 50%,
-    rgba(255, 255, 255, 0) 74%
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0) 80%
   );
-  background-size: 220% 100%;
-  animation: shimmer 1.65s infinite ease-in-out;
+  transform: translate3d(-100%, 0, 0);
+  animation: shimmer 1.55s infinite ease-in-out;
+  will-change: transform;
+  pointer-events: none;
 }
 
 .homeSkeletonRows {
@@ -4981,16 +5026,17 @@ dialog.playerDialog {
 
 @keyframes shimmer {
   0% {
-    background-position: 180% 0;
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    background-position: -180% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skeleton {
+  .skeleton::after {
     animation: none;
+    display: none;
   }
 }
 
@@ -5652,10 +5698,10 @@ dialog.playerDialog {
   background: rgba(255, 255, 255, 0.065);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(245, 246, 250, 0.86);
-  font-family: var(--font-display);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   cursor: pointer;
   flex-shrink: 0;
   transition: transform 0.24s var(--ease-out), background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
@@ -5689,7 +5735,7 @@ dialog.playerDialog {
   background: rgba(255, 255, 255, 0.065);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(245, 246, 250, 0.84);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
@@ -6156,16 +6202,18 @@ dialog.playerDialog {
 
 .velaMsgActions {
   position: absolute;
-  top: 50%;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  height: 28px;
   left: calc(100% + 6px);
-  transform: translateY(-50%) scale(0.9);
   display: flex;
   align-items: center;
   gap: 4px;
   opacity: 0;
   pointer-events: none;
   z-index: 6;
-  transition: opacity 0.16s ease, transform 0.16s var(--ease-out);
+  transition: opacity 0.16s ease;
 }
 
 .velaChatMsg.own .velaMsgActions {
@@ -6181,7 +6229,6 @@ dialog.playerDialog {
 
   .velaChatMsg:hover .velaMsgActions {
     opacity: 1;
-    transform: translateY(-50%) scale(1);
     pointer-events: auto;
   }
 }
@@ -6189,13 +6236,12 @@ dialog.playerDialog {
 .velaChatMsg.tapped .velaMsgActions,
 .velaChatMsg.pickerOpen .velaMsgActions {
   opacity: 1;
-  transform: translateY(-50%) scale(1);
   pointer-events: auto;
 }
 
 .velaMsgActionBtn {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -6205,17 +6251,19 @@ dialog.playerDialog {
   color: rgba(245, 246, 250, 0.78);
   cursor: pointer;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
-  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .velaMsgActionBtn:active {
-  transform: scale(0.88);
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .velaMsgActionBtn:hover {
-    background: rgba(229, 9, 20, 0.24);
-    border-color: rgba(229, 9, 20, 0.65);
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
     color: #ffffff;
   }
 }
@@ -6759,6 +6807,11 @@ dialog.playerDialog {
   border-radius: 12px;
 }
 
+.settingsRouteStage {
+  position: relative;
+  width: 100%;
+}
+
 .settingsRoutePane {
   display: flex;
   flex-direction: column;
@@ -6899,6 +6952,21 @@ dialog.playerDialog {
   animation-iteration-count: 1 !important;
   transition-duration: 0.08s !important;
   scroll-behavior: auto !important;
+}
+
+:root[data-reduced-motion='true'] .spin,
+:root[data-reduced-motion='true'] .spinSlow,
+:root[data-reduced-motion='true'] .spinner,
+:root[data-reduced-motion='true'] .playerMinimalSpinner,
+:root[data-reduced-motion='true'] .trailerRingSpinner {
+  animation-duration: 0.95s !important;
+  animation-iteration-count: infinite !important;
+}
+
+:root[data-reduced-motion='true'] .velaTypingDots span,
+:root[data-reduced-motion='true'] .updateProgressFill.isIndeterminate {
+  animation-duration: 1.2s !important;
+  animation-iteration-count: infinite !important;
 }
 
 .settingsStorageCard {
@@ -8018,7 +8086,15 @@ dialog.playerDialog {
   background: var(--bg-surface);
   border: 2.5px solid transparent;
   cursor: pointer;
+  overflow: visible;
   transition: transform 0.18s var(--ease-out), border-color 0.18s ease;
+}
+
+.avatarOptSkeleton {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  z-index: 1;
 }
 
 .avatarOptBtn:active {
@@ -8035,6 +8111,70 @@ dialog.playerDialog {
   border-radius: 50%;
   object-fit: cover;
   display: block;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+.avatarOptImg.isLoaded {
+  opacity: 1;
+}
+
+.exploreSortRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.exploreSortLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.exploreSortChip {
+  padding: 6.5px 13px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.exploreSortChip.active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .exploreSortChip:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+}
+
+.settingsPillActionBtn.danger.isConfirming {
+  background: rgba(229, 9, 20, 0.28);
+  border-color: rgba(255, 90, 102, 0.65);
+  color: #ffffff;
+}
+
+.syncUnlinkBtn.isConfirming {
+  background: rgba(229, 9, 20, 0.28);
+  border-color: rgba(255, 90, 102, 0.65);
+  color: #ffffff;
 }
 
 .avatarOptCheck {

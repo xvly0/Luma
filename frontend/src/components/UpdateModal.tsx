@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Download, ShieldAlert } from 'lucide-react';
 import { formatBytes, type UpdateStatus } from '../utils/updater';
+import { registerBackHandler } from '../utils/backGuard';
 
 interface UpdateModalProps {
   open: boolean;
@@ -86,7 +87,11 @@ export function UpdateModal({
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('wheel', blockWheel, { passive: false });
+    const unregBack = registerBackHandler(() => {
+      if (!isBusy) onDismiss();
+    });
     return () => {
+      unregBack();
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('wheel', blockWheel);
     };

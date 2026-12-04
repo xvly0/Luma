@@ -131,6 +131,8 @@ export default function App() {
   });
 
   const [exploreGenreId, setExploreGenreId] = useState<number | null>(null);
+  const [exploreGenreNonce, setExploreGenreNonce] = useState(0);
+  const lastNonSearchTabRef = useRef<Exclude<NavTab, 'search'>>(settings.startTab || 'home');
   const [homeData, setHomeData] = useState<HomeResponse | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState('');
@@ -327,6 +329,9 @@ export default function App() {
     setExitingTab(fromTab);
     setNavDir(dir);
     setActiveTab(nextTab);
+    if (nextTab !== 'search') {
+      lastNonSearchTabRef.current = nextTab;
+    }
     setTransitionTick((t) => t + 1);
     setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -625,6 +630,26 @@ export default function App() {
     });
   }, [pushRouteSnapshot]);
 
+  const handleOpenSettingsFromPlayer = useCallback((initialRoute: SettingsSubRoute = 'profile') => {
+    setPartySession(null);
+    setPlaybackReq(null);
+    setSettingsSubRoute(initialRoute);
+    setSettingsOpen(true);
+    const snap: RouteSnapshot = {
+      vela: true,
+      tab: activeTabRef.current,
+      exploreGenreId: exploreGenreRef.current,
+      detailStack: detailStackRef.current,
+      settingsOpen: true,
+      settingsSubRoute: initialRoute,
+      playerOpen: false,
+    };
+    try {
+      window.history.replaceState(snap, '');
+    } catch {
+    }
+  }, []);
+
   const handleOpenSettingsSubRoute = useCallback((nextRoute: Exclude<SettingsSubRoute, null>) => {
     setSettingsSubRoute(nextRoute);
     pushRouteSnapshot({
@@ -727,6 +752,7 @@ export default function App() {
       setDetailStack([]);
       setSettingsOpen(false);
       setExploreGenreId(genre.id);
+      setExploreGenreNonce((n) => n + 1);
       if (activeTabRef.current !== 'explore') {
         animateTabChange(activeTabRef.current, 'explore');
       } else {
@@ -742,6 +768,49 @@ export default function App() {
     },
     [animateTabChange, pushRouteSnapshot]
   );
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (
+        playbackReqRef.current ||
+        settingsOpenRef.current ||
+        detailStackRef.current.length > 0
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+      );
+      const isCmdK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable;
+      if (isCmdK || isSlash) {
+        e.preventDefault();
+        if (activeTabRef.current !== 'search') {
+          switchTab('search');
+        }
+        return;
+      }
+      if (e.key === 'Escape' && activeTabRef.current === 'search') {
+        if (
+          peekItem ||
+          partyModalTarget ||
+          partyInviteCode ||
+          partyJoinOpen ||
+          updateModalOpen
+        ) {
+          return;
+        }
+        e.preventDefault();
+        switchTab(lastNonSearchTabRef.current || 'home');
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [switchTab, peekItem, partyModalTarget, partyInviteCode, partyJoinOpen, updateModalOpen]);
 
   const handleToggleSave = useCallback(
     (item: MediaItem) => {
@@ -828,9 +897,23 @@ export default function App() {
       if (item.type === 'tv') {
         try {
           const detail = await fetchTitleDetail(item.id, item.slug);
+          let targetSeason = detail.loadedSeasonNumber || 1;
+          let seasonEpisodes = detail.episodes;
+          if (existing?.seasonNumber && existing.seasonNumber !== targetSeason) {
+            try {
+              const sRes = await fetchSeasonEpisodes(detail.id, detail.slug, existing.seasonNumber);
+              if (sRes.episodes?.length) {
+                targetSeason = existing.seasonNumber;
+                seasonEpisodes = sRes.episodes;
+              }
+            } catch {
+            }
+          }
           const ep =
-            (existing?.episodeId && detail.episodes.find((e) => e.id === existing.episodeId)) ||
-            detail.episodes[0];
+            (existing?.episodeId && seasonEpisodes.find((e) => e.id === existing.episodeId)) ||
+            (existing?.episodeNumber &&
+              seasonEpisodes.find((e) => e.number === existing.episodeNumber)) ||
+            seasonEpisodes[0];
           if (!ep) {
             openDetail(item);
             return;
@@ -842,9 +925,9 @@ export default function App() {
             type: 'tv',
             cover: detail.cover || detail.backdrop,
             year: detail.year,
-            seasonNumber: detail.loadedSeasonNumber || 1,
+            seasonNumber: targetSeason,
             episode: ep,
-            episodes: detail.episodes,
+            episodes: seasonEpisodes,
             resumeAt: existing?.episodeId === ep.id ? existing.currentTime : 0,
           });
         } catch {
@@ -870,7 +953,24 @@ export default function App() {
       if (entry.type === 'tv') {
         try {
           const detail = await fetchTitleDetail(entry.id, entry.slug);
-          const ep = detail.episodes.find((e) => e.id === entry.episodeId) || detail.episodes[0];
+          let targetSeason = detail.loadedSeasonNumber || 1;
+          let seasonEpisodes = detail.episodes;
+          if (entry.seasonNumber && entry.seasonNumber !== targetSeason) {
+            try {
+              const sRes = await fetchSeasonEpisodes(entry.id, entry.slug, entry.seasonNumber);
+              if (sRes.episodes?.length) {
+                targetSeason = entry.seasonNumber;
+                seasonEpisodes = sRes.episodes;
+              }
+            } catch {
+            }
+          }
+          const ep =
+            seasonEpisodes.find((e) => e.id === entry.episodeId) ||
+            (entry.episodeNumber
+              ? seasonEpisodes.find((e) => e.number === entry.episodeNumber)
+              : undefined) ||
+            seasonEpisodes[0];
           if (!ep) {
             openDetail({
               id: entry.id,
@@ -896,9 +996,9 @@ export default function App() {
             type: 'tv',
             cover: entry.cover,
             year: entry.year,
-            seasonNumber: entry.seasonNumber || 1,
+            seasonNumber: targetSeason,
             episode: ep,
-            episodes: detail.episodes,
+            episodes: seasonEpisodes,
             resumeAt: entry.currentTime,
           });
         } catch {
@@ -1133,6 +1233,7 @@ export default function App() {
             <ExploreView
               genres={homeData?.genres || []}
               initialGenreId={exploreGenreId}
+              initialGenreNonce={exploreGenreNonce}
               showRatings={settings.showRatings}
               onSelect={openDetail}
               onLongPress={handleOpenPeek}
@@ -1348,7 +1449,7 @@ export default function App() {
           onClose={handleClosePlayer}
           onLeaveParty={() => setPartySession(null)}
           onStartParty={handleStartWatchParty}
-          onOpenProfileSettings={() => handleOpenSettings('profile')}
+          onOpenProfileSettings={() => handleOpenSettingsFromPlayer('profile')}
           onSaveProgress={handleSaveProgress}
           onChangeRequest={(next) => setPlaybackReq(next)}
         />

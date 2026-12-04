@@ -36,7 +36,7 @@ const heroBackdropVariants = {
 const heroTextVariants = {
   enter: (dir: number) => ({
     opacity: 0,
-    x: dir * 28,
+    x: dir * 18,
   }),
   center: {
     opacity: 1,
@@ -45,8 +45,8 @@ const heroTextVariants = {
   },
   exit: (dir: number) => ({
     opacity: 0,
-    x: dir * -20,
-    transition: { duration: 0.2, ease: [0.4, 0, 1, 1] as const },
+    x: dir * -14,
+    transition: { duration: 0.16, ease: [0.4, 0, 1, 1] as const },
   }),
 };
 
@@ -60,21 +60,42 @@ export const HeroBanner = React.memo(function HeroBanner({
 }: HeroBannerProps) {
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
+  const [hoverPaused, setHoverPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
+  const remainingMsRef = useRef<number>(SLIDE_DURATION_MS);
+  const timerStartedAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     setIndex(0);
     setDirection(1);
+    remainingMsRef.current = SLIDE_DURATION_MS;
+    timerStartedAtRef.current = null;
   }, [items]);
 
   useEffect(() => {
-    if (!autoplay || items.length <= 1) return;
-    const timer = window.setInterval(() => {
+    remainingMsRef.current = SLIDE_DURATION_MS;
+    timerStartedAtRef.current = null;
+  }, [index, autoplay]);
+
+  useEffect(() => {
+    if (!autoplay || hoverPaused || items.length <= 1) return;
+    const waitMs = Math.max(50, remainingMsRef.current);
+    timerStartedAtRef.current = performance.now();
+    const timer = window.setTimeout(() => {
+      timerStartedAtRef.current = null;
+      remainingMsRef.current = SLIDE_DURATION_MS;
       setDirection(1);
       setIndex((prev) => (prev + 1) % items.length);
-    }, SLIDE_DURATION_MS);
-    return () => window.clearInterval(timer);
-  }, [autoplay, items.length, index]);
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+      if (timerStartedAtRef.current !== null) {
+        const elapsed = performance.now() - timerStartedAtRef.current;
+        remainingMsRef.current = Math.max(50, remainingMsRef.current - elapsed);
+        timerStartedAtRef.current = null;
+      }
+    };
+  }, [autoplay, hoverPaused, items.length, index]);
 
   const goTo = (nextIdx: number, dirOverride?: 1 | -1) => {
     if (items.length <= 1) return;
@@ -93,6 +114,8 @@ export const HeroBanner = React.memo(function HeroBanner({
       className="heroSection"
       aria-label={current ? 'In evidenza' : 'Caricamento in evidenza'}
       aria-busy={!current}
+      onMouseEnter={() => setHoverPaused(true)}
+      onMouseLeave={() => setHoverPaused(false)}
       onTouchStart={(e) => {
         touchStartX.current = e.touches[0]?.clientX ?? null;
       }}
@@ -192,7 +215,7 @@ export const HeroBanner = React.memo(function HeroBanner({
 
       <div className="heroContent">
         <div className="heroCopyStage">
-          <AnimatePresence mode="wait" initial={false} custom={direction}>
+          <AnimatePresence mode="popLayout" initial={false} custom={direction}>
             <motion.div
               key={current.id}
               custom={direction}
@@ -289,33 +312,28 @@ export const HeroBanner = React.memo(function HeroBanner({
                 >
                   <AnimatePresence initial={false}>
                     {active && (
-                      autoplay ? (
-                        <motion.span
-                          key={`prog-${it.id}-${index}`}
-                          className="heroDotFill"
-                          initial={{ scaleX: 0, opacity: 1 }}
-                          animate={{
-                            scaleX: 1,
-                            opacity: 1,
-                            transition: {
-                              scaleX: { duration: SLIDE_DURATION_MS / 1000, ease: 'linear' },
-                              opacity: { duration: 0.2 },
-                            },
-                          }}
-                          exit={{
-                            opacity: 0,
-                            transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] },
-                          }}
+                      <motion.span
+                        key={`fill-${it.id}-${index}-${autoplay ? 'auto' : 'static'}`}
+                        className="heroDotFillWrap"
+                        initial={{ opacity: 0 }}
+                        animate={{
+                          opacity: 1,
+                          transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                        }}
+                        exit={{
+                          opacity: 0,
+                          transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] },
+                        }}
+                      >
+                        <span
+                          className={`heroDotFill${autoplay ? ' isRunning' : ''}${hoverPaused ? ' isPaused' : ''}`}
+                          style={
+                            autoplay
+                              ? ({ '--hero-slide-ms': `${SLIDE_DURATION_MS}ms` } as React.CSSProperties)
+                              : undefined
+                          }
                         />
-                      ) : (
-                        <motion.span
-                          key={`static-${it.id}`}
-                          className="heroDotFill"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1, transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
-                          exit={{ opacity: 0, transition: { duration: 0.36, ease: [0.22, 1, 0.36, 1] } }}
-                        />
-                      )
+                      </motion.span>
                     )}
                   </AnimatePresence>
                 </button>

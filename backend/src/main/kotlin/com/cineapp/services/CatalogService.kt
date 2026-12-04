@@ -238,13 +238,23 @@ object CatalogService {
         return response
     }
 
-    suspend fun search(query: String, type: String = "all", genreId: Int? = null, page: Int = 1): SearchResponse {
+    suspend fun search(
+        query: String,
+        type: String = "all",
+        genreId: Int? = null,
+        page: Int = 1,
+        sort: String = "views"
+    ): SearchResponse {
         val q = query.trim()
         val normType = when (type.lowercase()) {
             "movie", "tv" -> type.lowercase()
             else -> "all"
         }
-        val cacheKey = "${q.lowercase()}|$normType|${genreId ?: ""}|$page"
+        val normSort = when (sort.lowercase()) {
+            "release_date", "created_at", "score", "views" -> sort.lowercase()
+            else -> "views"
+        }
+        val cacheKey = "${q.lowercase()}|$normType|${genreId ?: ""}|$page|$normSort"
         val now = System.currentTimeMillis()
         searchCache[cacheKey]?.let { if (now - it.timestamp < SEARCH_TTL) return it.value }
 
@@ -260,7 +270,7 @@ object CatalogService {
         } else {
             val (items, total, lastPage) = fetchArchiveJson(
                 type = normType,
-                sort = "views",
+                sort = normSort,
                 genreId = genreId,
                 page = page.coerceAtLeast(1)
             )

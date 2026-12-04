@@ -151,6 +151,28 @@ export function saveSettings(next: AppSettings): void {
   }
 }
 
+let lastDesktopThemeSignature = '';
+
+function syncDesktopWindowTheme(themeId: ThemeId, accentHex: string): void {
+  if (typeof window === 'undefined') return;
+  const host = window.location.hostname;
+  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]') return;
+  const theme = THEMES.find((x) => x.id === themeId) || THEMES[0];
+  const signature = `${theme.id}:${theme.bg}:${theme.surface}:${accentHex}`;
+  if (signature === lastDesktopThemeSignature) return;
+  lastDesktopThemeSignature = signature;
+  fetch('/api/desktop/theme', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      theme: theme.id,
+      bg: theme.bg,
+      surface: theme.surface,
+      accent: accentHex,
+    }),
+  }).catch(() => {});
+}
+
 export function applySettingsToDocument(settings: AppSettings): void {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
@@ -165,6 +187,7 @@ export function applySettingsToDocument(settings: AppSettings): void {
     const t = THEMES.find((x) => x.id === settings.theme);
     if (t) meta.setAttribute('content', t.bg);
   }
+  syncDesktopWindowTheme(settings.theme, accentHex);
   const bridge = (
     window as unknown as {
       VelaAndroid?: { setFullscreenOrientation?: (mode: string) => void };

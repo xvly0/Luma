@@ -485,6 +485,7 @@ impl CatalogService {
         media_type: &str,
         genre_id: Option<i32>,
         page: i32,
+        sort: &str,
     ) -> Result<SearchResponse, String> {
         let q = query.trim();
         let norm_type = match media_type.to_lowercase().as_str() {
@@ -492,8 +493,14 @@ impl CatalogService {
             "tv" => "tv",
             _ => "all",
         };
+        let norm_sort = match sort.to_lowercase().as_str() {
+            "release_date" => "release_date",
+            "created_at" => "created_at",
+            "score" => "score",
+            _ => "views",
+        };
         let genre_str = genre_id.map(|g| g.to_string()).unwrap_or_default();
-        let cache_key = format!("{}|{}|{}|{}", q.to_lowercase(), norm_type, genre_str, page);
+        let cache_key = format!("{}|{}|{}|{}|{}", q.to_lowercase(), norm_type, genre_str, page, norm_sort);
         let now = now_ms();
         if let Some(entry) = self.search_cache.get(&cache_key) {
             if now.saturating_sub(entry.timestamp) < SEARCH_TTL_MS {
@@ -526,7 +533,7 @@ impl CatalogService {
             }
         } else {
             let (items, total, last_page) = self
-                .fetch_archive_json(Some(norm_type), "views", genre_id, page.max(1))
+                .fetch_archive_json(Some(norm_type), norm_sort, genre_id, page.max(1))
                 .await?;
             SearchResponse {
                 items,

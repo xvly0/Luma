@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
@@ -25,6 +25,31 @@ export const MediaCarousel = React.memo(function MediaCarousel({
   onLongPress,
 }: MediaCarouselProps) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(true);
+
+  const syncScrollEdges = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    syncScrollEdges();
+    el.addEventListener('scroll', syncScrollEdges, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncScrollEdges);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener('scroll', syncScrollEdges);
+      ro?.disconnect();
+    };
+  }, [items.length, syncScrollEdges]);
 
   if (!items.length) return null;
 
@@ -52,6 +77,7 @@ export const MediaCarousel = React.memo(function MediaCarousel({
             type="button"
             className="rowNavBtn tapScaleBtn"
             aria-label={`Scorri indietro ${title}`}
+            disabled={!canScrollLeft}
             onClick={() => scrollByDir(-1)}
           >
             <ChevronLeft size={16} />
@@ -60,6 +86,7 @@ export const MediaCarousel = React.memo(function MediaCarousel({
             type="button"
             className="rowNavBtn tapScaleBtn"
             aria-label={`Scorri avanti ${title}`}
+            disabled={!canScrollRight}
             onClick={() => scrollByDir(1)}
           >
             <ChevronRight size={16} />
@@ -247,14 +274,73 @@ export const ContinueCarousel = React.memo(function ContinueCarousel({
   onRemove,
   onLongPress,
 }: ContinueCarouselProps) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const syncScrollEdges = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    syncScrollEdges();
+    el.addEventListener('scroll', syncScrollEdges, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncScrollEdges);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener('scroll', syncScrollEdges);
+      ro?.disconnect();
+    };
+  }, [items.length, syncScrollEdges]);
+
   if (!items.length) return null;
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const step = Math.max(260, Math.round(el.clientWidth * 0.78));
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollBy({ left: dir * step, behavior: reduced ? 'auto' : 'smooth' });
+  };
 
   return (
     <section className="carouselSection" aria-roledescription="carousel" aria-label="Continua a guardare">
       <div className="rowHeader">
         <h2 className="rowTitle">Continua a guardare</h2>
+        {(canScrollLeft || canScrollRight) && (
+          <div className="rowNavBtns">
+            <button
+              type="button"
+              className="rowNavBtn tapScaleBtn"
+              aria-label="Scorri indietro Continua a guardare"
+              disabled={!canScrollLeft}
+              onClick={() => scrollByDir(-1)}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              className="rowNavBtn tapScaleBtn"
+              aria-label="Scorri avanti Continua a guardare"
+              disabled={!canScrollRight}
+              onClick={() => scrollByDir(1)}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
       </div>
-      <div className="carouselTrack variant-continue" role="group" aria-label="Titoli iniziati">
+      <div className="carouselTrack variant-continue" ref={trackRef} role="group" aria-label="Titoli iniziati">
         <AnimatePresence mode="popLayout" initial={false}>
           {items.map((item) => {
             const pct =

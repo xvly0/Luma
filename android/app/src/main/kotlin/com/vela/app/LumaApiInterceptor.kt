@@ -150,7 +150,8 @@ object LumaApiInterceptor {
             val type = url.getQueryParameter("type") ?: "all"
             val genreId = url.getQueryParameter("genre")?.toIntOrNull()
             val page = url.getQueryParameter("page")?.toIntOrNull() ?: 1
-            return okJson(json.encodeToString(CatalogService.search(q, type, genreId, page)))
+            val sort = url.getQueryParameter("sort") ?: "views"
+            return okJson(json.encodeToString(CatalogService.search(q, type, genreId, page, sort)))
         }
 
         if (path == "/api/update/status") {

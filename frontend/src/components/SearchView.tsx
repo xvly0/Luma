@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { searchCatalog } from '../api';
 import { addRecentSearch, getRecentSearches, removeRecentSearch } from '../storage';
+import { formatGenreLabel } from './ExploreView';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
 import { makeLongPressProps } from '../utils/longPress';
 import type { GenreItem, MediaFilter, MediaItem } from '../types';
@@ -103,6 +104,15 @@ export const SearchView = React.memo(function SearchView({
   useEffect(() => {
     if (isActive) {
       setRecent(getRecentSearches());
+      const isDesktopPointer =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      if (isDesktopPointer) {
+        const t = window.setTimeout(() => {
+          inputRef.current?.focus({ preventScroll: true });
+        }, 60);
+        return () => window.clearTimeout(t);
+      }
     }
   }, [isActive]);
 
@@ -275,7 +285,7 @@ export const SearchView = React.memo(function SearchView({
                     className="genreTile tapScaleBtn"
                     onClick={() => onExploreGenre(g)}
                   >
-                    <span className="genreTileName">{g.name}</span>
+                    <span className="genreTileName">{formatGenreLabel(g.name)}</span>
                     <span className="genreTileIcon" aria-hidden="true">
                       <GenreIcon name={g.name} />
                     </span>

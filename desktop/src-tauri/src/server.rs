@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use url::Url;
 
 #[derive(Embed)]
@@ -39,6 +40,7 @@ struct SearchQuery {
     media_type: Option<String>,
     genre: Option<String>,
     page: Option<String>,
+    sort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,8 +121,9 @@ async fn search_handler(Query(q): Query<SearchQuery>) -> Response {
         .as_deref()
         .and_then(|s| s.parse::<i32>().ok())
         .unwrap_or(1);
+    let sort = q.sort.as_deref().unwrap_or("views");
     match CatalogService::global()
-        .search(query_str, media_type, genre_id, page)
+        .search(query_str, media_type, genre_id, page, sort)
         .await
     {
         Ok(res) => Json(res).into_response(),
@@ -188,7 +191,8 @@ fn proxy_url_for(raw: &str) -> String {
 }
 
 fn rewrite_m3u8(body: &str, base_url: &Url) -> String {
-    let uri_attr_re = Regex::new(r#"URI="([^"]+)""#).unwrap();
+    static URI_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    let uri_attr_re = URI_ATTR_RE.get_or_init(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
     let mut lines = Vec::new();
     for line in body.lines() {
         let trimmed = line.trim();
@@ -404,23 +408,134 @@ struct SyncKeyPayload {
     sync_key: String,
 }
 
-fn sync_key_file_path() -> PathBuf {
+fn luma_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("Luma").join("sync-key.txt")
+    base.join("Luma")
 }
 
-async fn get_sync_key_handler() -> Json<SyncKeyPayload> {
+fn sync_key_file_path() -> PathBuf {
+    luma_data_dir().join("sync-key.txt")
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopThemePayload {
+    pub theme: String,
+    pub bg: String,
+    #[serde(default)]
+    pub surface: String,
+    #[serde(default)]
+    pub accent: String,
+}
+
+impl Default for DesktopThemePayload {
+    fn default() -> Self {
+        Self {
+            theme: "obsidian".to_string(),
+            bg: "#090A0D".to_string(),
+            surface: "#161922".to_string(),
+            accent: "#E50914".to_string(),
+        }
+    }
+}
+
+static DESKTOP_THEME_CALLBACK: OnceLock<Box<dyn Fn(DesktopThemePayload) + Send + Sync>> =
+    OnceLock::new();
+
+pub fn set_desktop_theme_callback<F>(cb: F)
+where
+    F: Fn(DesktopThemePayload) + Send + Sync + 'static,
+{
+    let _ = DESKTOP_THEME_CALLBACK.set(Box::new(cb));
+}
+
+fn desktop_theme_file_path() -> PathBuf {
+    luma_data_dir().join("window-theme.json")
+}
+
+fn is_valid_hex_color(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn load_saved_desktop_theme() -> DesktopThemePayload {
+    let Ok(raw) = fs::read_to_string(desktop_theme_file_path()) else {
+        return DesktopThemePayload::default();
+    };
+    match serde_json::from_str::<DesktopThemePayload>(&raw) {
+        Ok(p) if is_valid_hex_color(p.bg.trim()) => p,
+        _ => DesktopThemePayload::default(),
+    }
+}
+
+async fn post_desktop_theme_handler(
+    headers: HeaderMap,
+    Json(mut payload): Json<DesktopThemePayload>,
+) -> StatusCode {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    payload.bg = payload.bg.trim().to_string();
+    payload.surface = payload.surface.trim().to_string();
+    payload.accent = payload.accent.trim().to_string();
+    if !is_valid_hex_color(&payload.bg) {
+        return StatusCode::BAD_REQUEST;
+    }
+    if !payload.surface.is_empty() && !is_valid_hex_color(&payload.surface) {
+        payload.surface.clear();
+    }
+    if !payload.accent.is_empty() && !is_valid_hex_color(&payload.accent) {
+        payload.accent.clear();
+    }
+    let path = desktop_theme_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(serialized) = serde_json::to_string(&payload) {
+        let _ = fs::write(&path, serialized);
+    }
+    if let Some(cb) = DESKTOP_THEME_CALLBACK.get() {
+        cb(payload);
+    }
+    StatusCode::OK
+}
+
+fn is_local_origin(origin: &str) -> bool {
+    if let Ok(parsed) = Url::parse(origin) {
+        if parsed.scheme() == "http" || parsed.scheme() == "https" {
+            if let Some(host) = parsed.host_str() {
+                return host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+            }
+        }
+    }
+    false
+}
+
+fn check_local_origin(headers: &HeaderMap) -> bool {
+    match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some(origin) => is_local_origin(origin),
+        None => true,
+    }
+}
+
+async fn get_sync_key_handler(headers: HeaderMap) -> Response {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let key = fs::read_to_string(sync_key_file_path())
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| s.len() >= 24 && s.len() <= 128)
         .unwrap_or_default();
-    Json(SyncKeyPayload { sync_key: key })
+    Json(SyncKeyPayload { sync_key: key }).into_response()
 }
 
-async fn put_sync_key_handler(Json(payload): Json<SyncKeyPayload>) -> StatusCode {
+async fn put_sync_key_handler(headers: HeaderMap, Json(payload): Json<SyncKeyPayload>) -> StatusCode {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
     let trimmed = payload.sync_key.trim();
     if trimmed.len() < 24 || trimmed.len() > 128 {
         return StatusCode::BAD_REQUEST;
@@ -436,7 +551,10 @@ async fn put_sync_key_handler(Json(payload): Json<SyncKeyPayload>) -> StatusCode
     }
 }
 
-async fn delete_sync_key_handler() -> StatusCode {
+async fn delete_sync_key_handler(headers: HeaderMap) -> StatusCode {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
     let path = sync_key_file_path();
     if path.exists() {
         let _ = fs::remove_file(path);
@@ -446,7 +564,9 @@ async fn delete_sync_key_handler() -> StatusCode {
 
 pub fn build_router() -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(AllowOrigin::predicate(|origin, _| {
+            origin.to_str().map(is_local_origin).unwrap_or(false)
+        }))
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -481,6 +601,7 @@ pub fn build_router() -> Router {
                 .put(put_sync_key_handler)
                 .delete(delete_sync_key_handler),
         )
+        .route("/api/desktop/theme", post(post_desktop_theme_handler))
         .fallback(static_handler)
         .layer(cors)
 }

@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Heart, Info, Plus, Trash2 } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { registerBackHandler } from '../utils/backGuard';
 import type { MediaItem, WatchProgressItem } from '../types';
 
 interface PeekModalProps {
@@ -43,7 +44,9 @@ export function PeekModal({
     window.addEventListener('keydown', onKey);
     window.addEventListener('wheel', preventScroll, { passive: false });
     window.addEventListener('touchmove', preventScroll, { passive: false });
+    const unregBack = registerBackHandler(onClose);
     return () => {
+      unregBack();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('wheel', preventScroll);
       window.removeEventListener('touchmove', preventScroll);

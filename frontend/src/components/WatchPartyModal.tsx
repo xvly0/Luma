@@ -9,6 +9,7 @@ import {
   toPartyMedia,
 } from '../utils/watchParty';
 import { useCachedAvatarSrc } from '../utils/avatarCache';
+import { registerBackHandler } from '../utils/backGuard';
 import type {
   PlaybackRequest,
   WatchPartyRoomSnapshot,
@@ -168,7 +169,9 @@ export function WatchPartyModal({
     window.addEventListener('keydown', onKey);
     document.addEventListener('touchmove', blockTouchScroll, { passive: false });
     document.addEventListener('wheel', blockWheel, { passive: false });
+    const unregBack = registerBackHandler(onClose);
     return () => {
+      unregBack();
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('touchmove', blockTouchScroll);
       document.removeEventListener('wheel', blockWheel);
@@ -342,7 +345,7 @@ export function WatchPartyModal({
                     {isInviteFlow
                       ? `Stanza ${extractRoomCode(inviteCode || '')}`
                       : !targetRequest
-                        ? 'Inserisci il codice o incolla il link di invito'
+                        ? 'Inserisci il codice della stanza'
                         : 'Guarda sincronizzato con gli amici'}
                   </p>
                 </div>
@@ -552,7 +555,7 @@ export function WatchPartyModal({
 
                   {!isInviteFlow && (
                     <label className="partyField">
-                      <span className="partyFieldLabel">Codice o link stanza</span>
+                      <span className="partyFieldLabel">Codice stanza</span>
                       <input
                         type="text"
                         className="partyInput partyCodeInput"

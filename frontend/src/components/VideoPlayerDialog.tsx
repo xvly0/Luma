@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion } from 'framer-motion';
 import Hls from 'hls.js';
 import {
@@ -32,13 +32,17 @@ import {
 } from 'lucide-react';
 import { fetchPreviewStream, fetchStreamUrl } from '../api';
 import {
-  buildPartyInviteUrl,
   buildWatchPartyWsUrl,
   toPartyMedia,
 } from '../utils/watchParty';
 import { getCachedAvatarSrc } from '../utils/avatarCache';
+import { registerBackHandler } from '../utils/backGuard';
 import { PlaySolidIcon } from './Icons';
 import { WatchPartyModal } from './WatchPartyModal';
+import {
+  CHRISTMAS_ENABLED,
+  WatchPartyChristmasSnow,
+} from '../christmas/WatchPartyChristmasOverlay';
 import type { FullscreenOrientationId } from '../settings';
 import type {
   PlaybackRequest,
@@ -327,6 +331,10 @@ export function VideoPlayerDialog({
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
+  const chatBarRef = useRef<HTMLFormElement>(null);
+  const chatSendBtnRef = useRef<HTMLButtonElement>(null);
+  const isChatNearBottomRef = useRef(true);
+  const chatWasOpenRef = useRef(false);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({
     time: 0,
     side: 'center',
@@ -429,6 +437,7 @@ export function VideoPlayerDialog({
   const [partyHostId, setPartyHostId] = useState(partySession?.hostId || '');
   const [partyAllowAll, setPartyAllowAll] = useState(Boolean(partySession?.allowAllControls));
   const [partyMembers, setPartyMembers] = useState<WatchPartyMember[]>([]);
+  const [partyRoomAvatars, setPartyRoomAvatars] = useState<Record<string, string>>({});
   const [partyChat, setPartyChat] = useState<WatchPartyChatMessage[]>([]);
   const [floatingBubbles, setFloatingBubbles] = useState<FloatingBubble[]>([]);
   const [typingPeers, setTypingPeers] = useState<Array<{ peerId: string; name: string; color: string }>>([]);
@@ -607,6 +616,9 @@ export function VideoPlayerDialog({
     });
   };
 
+  const persistCurrentProgressRef = useRef<() => void>(() => {});
+  persistCurrentProgressRef.current = persistCurrentProgress;
+
   useEffect(() => {
     if (!partySession) {
       setPartyConnected(false);
@@ -614,6 +626,7 @@ export function VideoPlayerDialog({
       setChatExpanded(false);
       setRoomDrawerOpen(false);
       setPartyMembers([]);
+      setPartyRoomAvatars({});
       setPartyChat([]);
       setFloatingBubbles([]);
       setTypingPeers([]);
@@ -736,6 +749,9 @@ export function VideoPlayerDialog({
           setPartyAllowAll(Boolean(msg.allowAllControls));
           const nextMembers = Array.isArray(msg.members) ? (msg.members as WatchPartyMember[]) : [];
           if (Array.isArray(msg.members)) setPartyMembers(nextMembers);
+          if (msg.roomAvatars && typeof msg.roomAvatars === 'object') {
+            setPartyRoomAvatars(msg.roomAvatars as Record<string, string>);
+          }
           if (Array.isArray(msg.chat)) setPartyChat(msg.chat as WatchPartyChatMessage[]);
 
           const remoteSnapshot: RemoteSyncState = {
@@ -765,7 +781,21 @@ export function VideoPlayerDialog({
 
         if (msg.type === 'members') {
           if (typeof msg.hostId === 'string') setPartyHostId(msg.hostId);
-          if (Array.isArray(msg.members)) setPartyMembers(msg.members as WatchPartyMember[]);
+          if (Array.isArray(msg.members)) {
+            const nextM = msg.members as WatchPartyMember[];
+            setPartyMembers(nextM);
+            setPartyRoomAvatars((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const m of nextM) {
+                if (m.avatar && next[m.peerId] !== m.avatar) {
+                  next[m.peerId] = m.avatar;
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
           return;
         }
 
@@ -991,18 +1021,52 @@ export function VideoPlayerDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partySession?.code, partySession?.peerId]);
 
-  useEffect(() => {
-    if (chatOpen) {
-      setUnreadChat(0);
-      setFloatingBubbles([]);
-      window.requestAnimationFrame(() => {
-        const list = chatScrollRef.current;
-        if (list && list.scrollHeight > list.clientHeight) {
-          list.scrollTop = list.scrollHeight;
-        }
-      });
+  const scrollChatToBottom = (smooth = true) => {
+    const list = chatScrollRef.current;
+    if (!list) return;
+    const target = Math.max(0, list.scrollHeight - list.clientHeight);
+    if (target <= 0) return;
+    if (smooth) {
+      list.scrollTo({ top: target, behavior: 'smooth' });
+    } else {
+      list.scrollTop = target;
     }
-  }, [chatOpen, partyChat.length, typingPeers.length]);
+  };
+
+  const lastChatMsg = partyChat.length > 0 ? partyChat[partyChat.length - 1] : null;
+  const lastChatMsgId = lastChatMsg?.id || '';
+  const lastChatMsgIsOwn = Boolean(
+    lastChatMsg && partySession && lastChatMsg.peerId === partySession.peerId
+  );
+
+  useEffect(() => {
+    if (!chatOpen) {
+      chatWasOpenRef.current = false;
+      return;
+    }
+    setUnreadChat(0);
+    setFloatingBubbles([]);
+    const justOpened = !chatWasOpenRef.current;
+    chatWasOpenRef.current = true;
+    if (justOpened || lastChatMsgIsOwn) {
+      isChatNearBottomRef.current = true;
+    }
+    if (!isChatNearBottomRef.current) return;
+
+    const useSmooth = !justOpened;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollChatToBottom(useSmooth);
+    });
+    const settleTimer = window.setTimeout(() => {
+      if (isChatNearBottomRef.current) {
+        scrollChatToBottom(useSmooth);
+      }
+    }, 150);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+    };
+  }, [chatOpen, lastChatMsgId, lastChatMsgIsOwn, typingPeers.length]);
 
   useEffect(() => {
     if (!partySession || !partyConnected || !chatOpen) return;
@@ -1266,9 +1330,19 @@ export function VideoPlayerDialog({
 
   useEffect(() => {
     if (!request) return;
-    const interval = window.setInterval(persistCurrentProgress, 10_000);
+    const interval = window.setInterval(() => {
+      persistCurrentProgressRef.current();
+    }, 10_000);
     return () => window.clearInterval(interval);
-  });
+  }, [request]);
+
+  useEffect(() => {
+    if (openMenu === 'none') return;
+    return registerBackHandler(() => {
+      setOpenMenu('none');
+      bumpHud();
+    });
+  }, [openMenu]);
 
   useEffect(() => {
     const onFs = () => {
@@ -1435,17 +1509,21 @@ export function VideoPlayerDialog({
   }, [typingPip, isMobileLandscape, chatOpen, chatDraft]);
 
   useEffect(() => {
+    if (!chatOpen) return;
     if (typingPip) {
       setRoomDrawerOpen(false);
       setOpenMenu('none');
-      window.requestAnimationFrame(() => {
-        const list = chatScrollRef.current;
-        if (list && list.scrollHeight > list.clientHeight) {
-          list.scrollTop = list.scrollHeight;
-        }
-      });
     }
-  }, [typingPip]);
+    if (!isChatNearBottomRef.current) return;
+    const rafId = window.requestAnimationFrame(() => scrollChatToBottom(true));
+    const tId = window.setTimeout(() => {
+      if (isChatNearBottomRef.current) scrollChatToBottom(true);
+    }, 140);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(tId);
+    };
+  }, [chatOpen, typingPip, pipMetrics.stageH, replyingTo]);
 
   // Tighten wrapped multi-line chat bubbles so line 1 has zero wasted right-side gap
   useLayoutEffect(() => {
@@ -1454,22 +1532,30 @@ export function VideoPlayerDialog({
     if (!container) return;
 
     const tightenBubbles = () => {
-      const rows = container.querySelectorAll<HTMLElement>('.velaMsgTextRow');
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('.velaMsgTextRow'));
+      if (rows.length === 0) return;
+
+      // Phase 1: reset widths in one batch
+      for (const row of rows) {
+        if (row.style.width) row.style.width = '';
+      }
+
+      // Phase 2: measure all rows in one read pass (zero interleaved read/write reflow)
       const range = document.createRange();
-      rows.forEach((row) => {
-        row.style.width = '';
+      const pendingWrites: Array<{ row: HTMLElement; widthPx: number }> = [];
+      for (const row of rows) {
         const textEl = row.querySelector<HTMLElement>('.velaMsgText');
-        if (!textEl) return;
+        if (!textEl) continue;
         const rowRect = row.getBoundingClientRect();
         const unscaledRowW = row.offsetWidth;
-        if (unscaledRowW <= 0 || rowRect.width <= 0) return;
+        if (unscaledRowW <= 0 || rowRect.width <= 0) continue;
 
         const scaleX = rowRect.width / unscaledRowW || 1;
         range.selectNodeContents(textEl);
         const rects = Array.from(range.getClientRects()).filter(
           (r) => r.width > 0.5 && r.height > 0.5
         );
-        if (rects.length < 2) return;
+        if (rects.length < 2) continue;
 
         let minTop = Infinity;
         let maxBottom = -Infinity;
@@ -1489,14 +1575,18 @@ export function VideoPlayerDialog({
 
         const scaleY = row.offsetHeight > 0 ? rowRect.height / row.offsetHeight || 1 : 1;
         const unscaledSpanH = (maxBottom - minTop) / scaleY;
-        // Only tighten when the message genuinely wraps onto 2+ visual lines
-        if (unscaledSpanH < 24) return;
+        if (unscaledSpanH < 24) continue;
 
         const usedW = (maxRight - rowRect.left) / scaleX;
         if (usedW > 0 && unscaledRowW - usedW > 4) {
-          row.style.width = `${Math.ceil(usedW) + 2}px`;
+          pendingWrites.push({ row, widthPx: Math.ceil(usedW) + 2 });
         }
-      });
+      }
+
+      // Phase 3: apply all width writes in one batch
+      for (const { row, widthPx } of pendingWrites) {
+        row.style.width = `${widthPx}px`;
+      }
     };
 
     tightenBubbles();
@@ -1564,12 +1654,23 @@ export function VideoPlayerDialog({
       tightenBubbles();
     });
     let ro: ResizeObserver | null = null;
+    let resizeDebounce: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => tightenBubbles());
+      ro = new ResizeObserver(() => {
+        if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
+        resizeDebounce = window.setTimeout(() => {
+          resizeDebounce = null;
+          tightenBubbles();
+          if (isChatNearBottomRef.current) {
+            scrollChatToBottom(true);
+          }
+        }, 120);
+      });
       ro.observe(container);
     }
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
       ro?.disconnect();
     };
   }, [chatOpen, partyChat, isMobileLandscape, typingPip]);
@@ -2073,10 +2174,12 @@ export function VideoPlayerDialog({
     setChatDraft('');
     setReplyingTo(null);
     emitTyping(false);
+    isChatNearBottomRef.current = true;
     if (typingEmitTimerRef.current) window.clearTimeout(typingEmitTimerRef.current);
     if (chatInputRef.current) {
       chatInputRef.current.style.height = '';
     }
+    window.requestAnimationFrame(() => scrollChatToBottom(true));
   };
 
   const handleReactMessage = (msgId: string, emoji: string) => {
@@ -2160,8 +2263,7 @@ export function VideoPlayerDialog({
 
   const handleCopyInvite = async () => {
     if (!partySession) return;
-    const url = buildPartyInviteUrl(partySession.code);
-    const ok = await copyTextReliable(url);
+    const ok = await copyTextReliable(partySession.code);
     if (ok) {
       setCopiedInvite(true);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
@@ -2249,21 +2351,384 @@ export function VideoPlayerDialog({
   const progressPct = maxSec > 0 ? Math.min(100, Math.max(0, (clampedTime / maxSec) * 100)) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, Math.max(progressPct, (bufferedEnd / duration) * 100)) : 0;
   const isHudShown = hudVisible || errorMsg !== '' || openMenu !== 'none' || scrubbing;
-  const memberList =
-    partyMembers.length > 0
-      ? partyMembers
-      : partySession
-        ? [
-            {
-              peerId: partySession.peerId,
-              name: partySession.peerName,
-              color: '#e50914',
-              avatar: partySession.peerAvatar || '',
-              joinedAt: 0,
-              isHost: isPartyHost,
-            },
-          ]
-        : [];
+  const memberList = useMemo(
+    () =>
+      partyMembers.length > 0
+        ? partyMembers
+        : partySession
+          ? [
+              {
+                peerId: partySession.peerId,
+                name: partySession.peerName,
+                color: '#e50914',
+                avatar: partySession.peerAvatar || '',
+                joinedAt: 0,
+                isHost: isPartyHost,
+              },
+            ]
+          : [],
+    [partyMembers, partySession, isPartyHost]
+  );
+
+  const renderedChatMessages = useMemo(() => {
+    if (!partySession) return null;
+    if (partyChat.length === 0) {
+      return (
+        <div className="playerChatEmpty">
+          Nessun messaggio ancora. Scrivi qualcosa agli amici!
+        </div>
+      );
+    }
+    const activeTypingPeerId = typingPeers.length > 0 ? typingPeers[0].peerId : null;
+    const otherPeers = memberList.filter((p) => p.peerId !== partySession.peerId);
+    const memberAvatarByPeer = new Map<string, string>();
+    for (const m of memberList) {
+      if (m.avatar) memberAvatarByPeer.set(m.peerId, m.avatar);
+    }
+
+    return partyChat.map((m, idx) => {
+      if (m.system) {
+        return (
+          <motion.div
+            key={m.id}
+            className="velaSystemMsg"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {m.text}
+          </motion.div>
+        );
+      }
+      const isOwn = m.peerId === partySession.peerId;
+      const prevMsg = idx > 0 ? partyChat[idx - 1] : null;
+      const nextMsg = idx < partyChat.length - 1 ? partyChat[idx + 1] : null;
+      const isGrouped = Boolean(prevMsg && !prevMsg.system && prevMsg.peerId === m.peerId);
+      const isLastInGroup = Boolean(!nextMsg || nextMsg.system || nextMsg.peerId !== m.peerId);
+      const followedByTyping = Boolean(
+        !isOwn &&
+          idx === partyChat.length - 1 &&
+          activeTypingPeerId &&
+          activeTypingPeerId === m.peerId
+      );
+      const showMsgAvatar = isLastInGroup && !followedByTyping;
+      const isMorphingFromTyping = pendingTypingMorphRef.current?.msgId === m.id;
+      const senderAvatar =
+        m.avatar || partyRoomAvatars[m.peerId] || memberAvatarByPeer.get(m.peerId) || '';
+      const reactionEntries = Object.entries(m.reactions || {}).filter(
+        ([, peers]) => Array.isArray(peers) && peers.length > 0
+      );
+      const hasReactions = reactionEntries.length > 0;
+      const isTapped = tappedMsgId === m.id;
+      const isPickerOpen = pickerMsgId === m.id;
+      const { lead: msgLead, tail: msgTail, bindTail } = splitMessageTail(m.text);
+      const seenOthers = (m.seenBy || []).filter((id) => id !== partySession.peerId);
+      const isAllSeen =
+        otherPeers.length > 0
+          ? otherPeers.every((p) => seenOthers.includes(p.peerId))
+          : seenOthers.length > 0;
+
+      const renderTimeMeta = (isPhantom: boolean) => (
+        <>
+          <span>{formatClock(m.ts)}</span>
+          {isOwn && (
+            <svg
+              width="16"
+              height="14"
+              viewBox="0 0 28 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`velaSeenIcon${isAllSeen ? ' seen' : ''}`}
+              aria-hidden={isPhantom ? true : undefined}
+              aria-label={isPhantom ? undefined : isAllSeen ? 'Visualizzato' : 'Inviato'}
+            >
+              <path d="M18 6 7 17l-5-5" />
+              <path d="m26 6-11.5 11.5L13 16" />
+            </svg>
+          )}
+        </>
+      );
+
+      return (
+        <motion.div
+          key={m.id}
+          data-msg-id={m.id}
+          initial={isMorphingFromTyping ? false : { opacity: 0, y: 4, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          style={{ transformOrigin: isOwn ? 'bottom right' : 'bottom left' }}
+          className={`velaChatMsg${isOwn ? ' own' : partyShowAvatars ? ' hasAvatar' : ''}${
+            isGrouped ? ' grouped' : ''
+          }${isLastInGroup ? ' groupEnd' : ''}${
+            followedByTyping ? ' followedByTyping' : ''
+          }${hasReactions ? ' hasReactions' : ''}${isTapped ? ' tapped' : ''}${
+            isPickerOpen ? ' pickerOpen' : ''
+          }`}
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1) return;
+            const t = e.touches[0];
+            swipeGestureRef.current = {
+              el: e.currentTarget,
+              startX: t.clientX,
+              startY: t.clientY,
+              isOwn,
+              locked: null,
+              armed: false,
+              msg: { id: m.id, name: m.name, text: m.text },
+            };
+          }}
+          onTouchMove={(e) => {
+            const s = swipeGestureRef.current;
+            if (!s || e.touches.length !== 1) return;
+            const t = e.touches[0];
+            const dx = t.clientX - s.startX;
+            const dy = t.clientY - s.startY;
+
+            if (s.locked === null) {
+              if (Math.hypot(dx, dy) < 8) return;
+              if (Math.abs(dy) > Math.abs(dx) * 0.9) {
+                s.locked = 'scroll';
+                return;
+              }
+              const validDir = s.isOwn ? dx < -6 : dx > 6;
+              if (!validDir) {
+                s.locked = 'scroll';
+                return;
+              }
+              s.locked = 'swipe';
+              s.el.classList.add('isSwiping');
+            }
+
+            if (s.locked !== 'swipe') return;
+
+            const raw = s.isOwn ? Math.min(0, dx) : Math.max(0, dx);
+            const abs = Math.abs(raw);
+            const damped = 56 * (1 - Math.exp(-abs / 46));
+            const signed = s.isOwn ? -damped : damped;
+            const progress = Math.max(0, Math.min(1, (damped - 14) / 36));
+
+            s.el.style.setProperty('--swipe-x', `${signed.toFixed(1)}px`);
+            s.el.style.setProperty('--swipe-p', progress.toFixed(3));
+
+            if (!s.armed && damped >= 40) {
+              s.armed = true;
+              s.el.classList.add('swipeArmed');
+              if (partySwipeHaptics) {
+                try {
+                  const bridge = (
+                    window as unknown as {
+                      VelaAndroid?: { hapticTick?: () => void };
+                    }
+                  ).VelaAndroid;
+                  if (bridge && typeof bridge.hapticTick === 'function') {
+                    bridge.hapticTick();
+                  } else {
+                    navigator.vibrate?.(16);
+                  }
+                } catch {
+                }
+              }
+            } else if (s.armed && damped < 36) {
+              s.armed = false;
+              s.el.classList.remove('swipeArmed');
+            }
+          }}
+          onTouchEnd={() => {
+            const s = swipeGestureRef.current;
+            swipeGestureRef.current = null;
+            if (!s) return;
+            s.el.classList.remove('isSwiping', 'swipeArmed');
+            s.el.style.removeProperty('--swipe-x');
+            s.el.style.removeProperty('--swipe-p');
+            if (s.locked === 'swipe') {
+              suppressMsgClickUntilRef.current = Date.now() + 320;
+            }
+            if (s.armed) {
+              setReplyingTo(s.msg);
+              setTappedMsgId(null);
+              setPickerMsgId(null);
+              chatInputRef.current?.focus();
+            }
+          }}
+          onTouchCancel={() => {
+            const s = swipeGestureRef.current;
+            swipeGestureRef.current = null;
+            if (!s) return;
+            s.el.classList.remove('isSwiping', 'swipeArmed');
+            s.el.style.removeProperty('--swipe-x');
+            s.el.style.removeProperty('--swipe-p');
+          }}
+        >
+          <span className="velaSwipeReplyHint" aria-hidden="true">
+            <Reply
+              size={13.5}
+              strokeWidth={2.3}
+              className={!isOwn ? 'velaReplyIconMirrored' : undefined}
+            />
+          </span>
+
+          {!isOwn && partyShowAvatars && (
+            <div className="velaMsgAvatarSlot" aria-hidden="true">
+              {showMsgAvatar && (
+                <span
+                  className="velaMsgAvatar"
+                  style={{
+                    backgroundColor: senderAvatar ? 'transparent' : m.color,
+                  }}
+                >
+                  {senderAvatar ? (
+                    <img
+                      src={senderAvatar}
+                      alt={m.name}
+                      className="velaMsgAvatarImg"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    (m.name || '?').slice(0, 1).toUpperCase()
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div
+            className="velaMsgInner"
+            onClick={() => {
+              if (Date.now() < suppressMsgClickUntilRef.current) return;
+              setTappedMsgId((cur) => (cur === m.id ? null : m.id));
+              if (pickerMsgId && pickerMsgId !== m.id) setPickerMsgId(null);
+            }}
+          >
+            {!isOwn && !isGrouped && (
+              <div className="velaMsgMeta">
+                <span className="velaMsgUser" style={{ color: m.color }}>
+                  {m.name}
+                </span>
+              </div>
+            )}
+
+            {m.replyTo && (
+              <div className="velaQuotedMsg">
+                <span className="velaQuotedUser">
+                  {m.replyTo.name === partySession.peerName ? 'Tu' : m.replyTo.name}
+                </span>
+                <span className="velaQuotedText">{m.replyTo.text}</span>
+              </div>
+            )}
+
+            <div className="velaMsgTextRow">
+              <span className="velaMsgText">
+                {msgLead}
+                <span className={bindTail ? 'velaMsgTail' : 'velaMsgTailLoose'}>
+                  {msgTail}
+                  <span className="velaMsgTimePhantom" aria-hidden="true">
+                    {renderTimeMeta(true)}
+                  </span>
+                </span>
+              </span>
+              <span className="velaMsgTimeInline">{renderTimeMeta(false)}</span>
+            </div>
+          </div>
+
+          <div className="velaMsgActions">
+            <button
+              type="button"
+              className="velaMsgActionBtn"
+              aria-label="Reagisci al messaggio"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPickerMsgId((cur) => (cur === m.id ? null : m.id));
+              }}
+            >
+              <SmilePlus size={14} />
+            </button>
+            <button
+              type="button"
+              className="velaMsgActionBtn"
+              aria-label="Rispondi al messaggio"
+              onClick={(e) => {
+                e.stopPropagation();
+                setReplyingTo({ id: m.id, name: m.name, text: m.text });
+                setTappedMsgId(null);
+                setPickerMsgId(null);
+                chatInputRef.current?.focus();
+              }}
+            >
+              <Reply size={14} className={!isOwn ? 'velaReplyIconMirrored' : undefined} />
+            </button>
+          </div>
+
+          <AnimatePresence>
+            {isPickerOpen && (
+              <motion.div
+                key={`picker-${m.id}`}
+                className="velaReactPicker"
+                initial={{ opacity: 0, scale: 0.78, y: 4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.8, y: 4 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {REACTION_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="velaReactOption"
+                    onClick={() => handleReactMessage(m.id, emoji)}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {hasReactions && (
+              <div className="velaMsgReactions">
+                {reactionEntries.map(([emoji, peers]) => {
+                  const mine = peers.includes(partySession.peerId);
+                  return (
+                    <motion.button
+                      key={emoji}
+                      type="button"
+                      initial={{ opacity: 0, scale: 0.65 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.65 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`velaReactionPill${mine ? ' mine' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleReactMessage(m.id, emoji);
+                      }}
+                    >
+                      <span>{emoji}</span>
+                      {peers.length > 1 && <span>{peers.length}</span>}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    partySession,
+    partyChat,
+    typingPeers,
+    memberList,
+    partyRoomAvatars,
+    partyShowAvatars,
+    tappedMsgId,
+    pickerMsgId,
+    partySwipeHaptics,
+  ]);
 
   return (
     <dialog
@@ -3327,8 +3792,8 @@ export function VideoPlayerDialog({
                 type="button"
                 className={`partyCodeCopyBtn tapScaleBtn${copiedInvite ? ' isCopied' : ''}`}
                 onClick={handleCopyInvite}
-                aria-label="Copia link stanza"
-                title="Copia link stanza"
+                aria-label="Copia codice stanza"
+                title="Copia codice stanza"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.span
@@ -3405,7 +3870,7 @@ export function VideoPlayerDialog({
                           onClick={handleCopyInvite}
                         >
                           {copiedInvite ? <Check size={12.5} /> : <Copy size={12.5} />}
-                          <span>{copiedInvite ? 'Copiato' : 'Copia link'}</span>
+                          <span>{copiedInvite ? 'Copiato' : 'Copia codice'}</span>
                         </button>
                         <button
                           type="button"
@@ -3477,362 +3942,16 @@ export function VideoPlayerDialog({
               )}
             </AnimatePresence>
 
-            <div ref={chatScrollRef} className="velaChatMessages">
-              {partyChat.length === 0 ? (
-                <div className="playerChatEmpty">
-                  Nessun messaggio ancora. Scrivi qualcosa agli amici!
-                </div>
-              ) : (
-                partyChat.map((m, idx) => {
-                  if (m.system) {
-                    return (
-                      <motion.div
-                        key={m.id}
-                        className="velaSystemMsg"
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.2 }}
-                      >
-                        {m.text}
-                      </motion.div>
-                    );
-                  }
-                  const isOwn = m.peerId === partySession.peerId;
-                  const prevMsg = idx > 0 ? partyChat[idx - 1] : null;
-                  const nextMsg = idx < partyChat.length - 1 ? partyChat[idx + 1] : null;
-                  const isGrouped = Boolean(
-                    prevMsg && !prevMsg.system && prevMsg.peerId === m.peerId
-                  );
-                  const isLastInGroup = Boolean(
-                    !nextMsg || nextMsg.system || nextMsg.peerId !== m.peerId
-                  );
-                  const activeTypingPeerId = typingPeers.length > 0 ? typingPeers[0].peerId : null;
-                  const followedByTyping = Boolean(
-                    !isOwn &&
-                      idx === partyChat.length - 1 &&
-                      activeTypingPeerId &&
-                      activeTypingPeerId === m.peerId
-                  );
-                  const showMsgAvatar = isLastInGroup && !followedByTyping;
-                  const isMorphingFromTyping = pendingTypingMorphRef.current?.msgId === m.id;
-                  const senderAvatar =
-                    m.avatar || memberList.find((p) => p.peerId === m.peerId)?.avatar || '';
-                  const reactionEntries = Object.entries(m.reactions || {}).filter(
-                    ([, peers]) => Array.isArray(peers) && peers.length > 0
-                  );
-                  const hasReactions = reactionEntries.length > 0;
-                  const isTapped = tappedMsgId === m.id;
-                  const isPickerOpen = pickerMsgId === m.id;
-
-                  return (
-                    <motion.div
-                      key={m.id}
-                      data-msg-id={m.id}
-                      initial={isMorphingFromTyping ? false : { opacity: 0, y: 4, scale: 0.94 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                      style={{ transformOrigin: isOwn ? 'bottom right' : 'bottom left' }}
-                      className={`velaChatMsg${isOwn ? ' own' : partyShowAvatars ? ' hasAvatar' : ''}${
-                        isGrouped ? ' grouped' : ''
-                      }${isLastInGroup ? ' groupEnd' : ''}${
-                        followedByTyping ? ' followedByTyping' : ''
-                      }${hasReactions ? ' hasReactions' : ''}${
-                        isTapped ? ' tapped' : ''
-                      }${isPickerOpen ? ' pickerOpen' : ''}`}
-                      onTouchStart={(e) => {
-                        if (e.touches.length !== 1) return;
-                        const t = e.touches[0];
-                        swipeGestureRef.current = {
-                          el: e.currentTarget,
-                          startX: t.clientX,
-                          startY: t.clientY,
-                          isOwn,
-                          locked: null,
-                          armed: false,
-                          msg: { id: m.id, name: m.name, text: m.text },
-                        };
-                      }}
-                      onTouchMove={(e) => {
-                        const s = swipeGestureRef.current;
-                        if (!s || e.touches.length !== 1) return;
-                        const t = e.touches[0];
-                        const dx = t.clientX - s.startX;
-                        const dy = t.clientY - s.startY;
-
-                        if (s.locked === null) {
-                          if (Math.hypot(dx, dy) < 8) return;
-                          if (Math.abs(dy) > Math.abs(dx) * 0.9) {
-                            s.locked = 'scroll';
-                            return;
-                          }
-                          const validDir = s.isOwn ? dx < -6 : dx > 6;
-                          if (!validDir) {
-                            s.locked = 'scroll';
-                            return;
-                          }
-                          s.locked = 'swipe';
-                          s.el.classList.add('isSwiping');
-                        }
-
-                        if (s.locked !== 'swipe') return;
-
-                        const raw = s.isOwn ? Math.min(0, dx) : Math.max(0, dx);
-                        const abs = Math.abs(raw);
-                        const damped = 56 * (1 - Math.exp(-abs / 46));
-                        const signed = s.isOwn ? -damped : damped;
-                        const progress = Math.max(0, Math.min(1, (damped - 14) / 36));
-
-                        s.el.style.setProperty('--swipe-x', `${signed.toFixed(1)}px`);
-                        s.el.style.setProperty('--swipe-p', progress.toFixed(3));
-
-                        if (!s.armed && damped >= 40) {
-                          s.armed = true;
-                          s.el.classList.add('swipeArmed');
-                          if (partySwipeHaptics) {
-                            try {
-                              const bridge = (
-                                window as unknown as {
-                                  VelaAndroid?: { hapticTick?: () => void };
-                                }
-                              ).VelaAndroid;
-                              if (bridge && typeof bridge.hapticTick === 'function') {
-                                bridge.hapticTick();
-                              } else {
-                                navigator.vibrate?.(16);
-                              }
-                            } catch {
-                            }
-                          }
-                        } else if (s.armed && damped < 36) {
-                          s.armed = false;
-                          s.el.classList.remove('swipeArmed');
-                        }
-                      }}
-                      onTouchEnd={() => {
-                        const s = swipeGestureRef.current;
-                        swipeGestureRef.current = null;
-                        if (!s) return;
-                        s.el.classList.remove('isSwiping', 'swipeArmed');
-                        s.el.style.removeProperty('--swipe-x');
-                        s.el.style.removeProperty('--swipe-p');
-                        if (s.locked === 'swipe') {
-                          suppressMsgClickUntilRef.current = Date.now() + 320;
-                        }
-                        if (s.armed) {
-                          setReplyingTo(s.msg);
-                          setTappedMsgId(null);
-                          setPickerMsgId(null);
-                          chatInputRef.current?.focus();
-                        }
-                      }}
-                      onTouchCancel={() => {
-                        const s = swipeGestureRef.current;
-                        swipeGestureRef.current = null;
-                        if (!s) return;
-                        s.el.classList.remove('isSwiping', 'swipeArmed');
-                        s.el.style.removeProperty('--swipe-x');
-                        s.el.style.removeProperty('--swipe-p');
-                      }}
-                    >
-                      <span className="velaSwipeReplyHint" aria-hidden="true">
-                        <Reply
-                          size={13.5}
-                          strokeWidth={2.3}
-                          className={!isOwn ? 'velaReplyIconMirrored' : undefined}
-                        />
-                      </span>
-
-                      {!isOwn && partyShowAvatars && (
-                        <div className="velaMsgAvatarSlot" aria-hidden="true">
-                          {showMsgAvatar && (
-                            <span
-                              className="velaMsgAvatar"
-                              style={{
-                                backgroundColor: senderAvatar ? 'transparent' : m.color,
-                              }}
-                            >
-                              {senderAvatar ? (
-                                <img
-                                  src={senderAvatar}
-                                  alt={m.name}
-                                  className="velaMsgAvatarImg"
-                                  loading="lazy"
-                                  decoding="async"
-                                />
-                              ) : (
-                                (m.name || '?').slice(0, 1).toUpperCase()
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      <div
-                        className="velaMsgInner"
-                        onClick={() => {
-                          if (Date.now() < suppressMsgClickUntilRef.current) return;
-                          setTappedMsgId((cur) => (cur === m.id ? null : m.id));
-                          if (pickerMsgId && pickerMsgId !== m.id) setPickerMsgId(null);
-                        }}
-                      >
-                        {!isOwn && !isGrouped && (
-                          <div className="velaMsgMeta">
-                            <span className="velaMsgUser" style={{ color: m.color }}>
-                              {m.name}
-                            </span>
-                          </div>
-                        )}
-
-                        {m.replyTo && (
-                          <div className="velaQuotedMsg">
-                            <span className="velaQuotedUser">
-                              {m.replyTo.name === partySession.peerName ? 'Tu' : m.replyTo.name}
-                            </span>
-                            <span className="velaQuotedText">{m.replyTo.text}</span>
-                          </div>
-                        )}
-
-                        {(() => {
-                          const { lead: msgLead, tail: msgTail, bindTail } = splitMessageTail(m.text);
-                          const otherPeers = memberList.filter(
-                            (p) => p.peerId !== partySession.peerId
-                          );
-                          const seenOthers = (m.seenBy || []).filter(
-                            (id) => id !== partySession.peerId
-                          );
-                          const isAllSeen =
-                            otherPeers.length > 0
-                              ? otherPeers.every((p) => seenOthers.includes(p.peerId))
-                              : seenOthers.length > 0;
-                          const renderTimeMeta = (isPhantom: boolean) => (
-                            <>
-                              <span>{formatClock(m.ts)}</span>
-                              {isOwn && (
-                                <svg
-                                  width="16"
-                                  height="14"
-                                  viewBox="0 0 28 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2.2"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  className={`velaSeenIcon${isAllSeen ? ' seen' : ''}`}
-                                  aria-hidden={isPhantom ? true : undefined}
-                                  aria-label={isPhantom ? undefined : isAllSeen ? 'Visualizzato' : 'Inviato'}
-                                >
-                                  <path d="M18 6 7 17l-5-5" />
-                                  <path d="m26 6-11.5 11.5L13 16" />
-                                </svg>
-                              )}
-                            </>
-                          );
-                          return (
-                            <div className="velaMsgTextRow">
-                              <span className="velaMsgText">
-                                {msgLead}
-                                <span className={bindTail ? 'velaMsgTail' : 'velaMsgTailLoose'}>
-                                  {msgTail}
-                                  <span className="velaMsgTimePhantom" aria-hidden="true">
-                                    {renderTimeMeta(true)}
-                                  </span>
-                                </span>
-                              </span>
-                              <span className="velaMsgTimeInline">
-                                {renderTimeMeta(false)}
-                              </span>
-                            </div>
-                          );
-                        })()}
-                      </div>
-
-                      <div className="velaMsgActions">
-                        <button
-                          type="button"
-                          className="velaMsgActionBtn"
-                          aria-label="Reagisci al messaggio"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPickerMsgId((cur) => (cur === m.id ? null : m.id));
-                          }}
-                        >
-                          <SmilePlus size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="velaMsgActionBtn"
-                          aria-label="Rispondi al messaggio"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setReplyingTo({ id: m.id, name: m.name, text: m.text });
-                            setTappedMsgId(null);
-                            setPickerMsgId(null);
-                            chatInputRef.current?.focus();
-                          }}
-                        >
-                          <Reply
-                            size={13}
-                            className={!isOwn ? 'velaReplyIconMirrored' : undefined}
-                          />
-                        </button>
-                      </div>
-
-                      <AnimatePresence>
-                        {isPickerOpen && (
-                          <motion.div
-                            key={`picker-${m.id}`}
-                            className="velaReactPicker"
-                            initial={{ opacity: 0, scale: 0.78, y: 4 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.8, y: 4 }}
-                            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {REACTION_EMOJIS.map((emoji) => (
-                              <button
-                                key={emoji}
-                                type="button"
-                                className="velaReactOption"
-                                onClick={() => handleReactMessage(m.id, emoji)}
-                              >
-                                {emoji}
-                              </button>
-                            ))}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-
-                      <AnimatePresence>
-                        {hasReactions && (
-                          <div className="velaMsgReactions">
-                            {reactionEntries.map(([emoji, peers]) => {
-                              const mine = peers.includes(partySession.peerId);
-                              return (
-                                <motion.button
-                                  key={emoji}
-                                  type="button"
-                                  initial={{ opacity: 0, scale: 0.65 }}
-                                  animate={{ opacity: 1, scale: 1 }}
-                                  exit={{ opacity: 0, scale: 0.65 }}
-                                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                                  className={`velaReactionPill${mine ? ' mine' : ''}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleReactMessage(m.id, emoji);
-                                  }}
-                                >
-                                  <span>{emoji}</span>
-                                  {peers.length > 1 && <span>{peers.length}</span>}
-                                </motion.button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </AnimatePresence>
-                    </motion.div>
-                  );
-                })
-              )}
+            <div
+              ref={chatScrollRef}
+              className="velaChatMessages"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                isChatNearBottomRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight <= 96;
+              }}
+            >
+              {renderedChatMessages}
 
               <AnimatePresence initial={false} custom={skipTypingExitPeerRef.current}>
                 {typingPeers.length > 0 && (() => {
@@ -3946,7 +4065,20 @@ export function VideoPlayerDialog({
               )}
             </AnimatePresence>
 
-            <form className="velaChatInputBar" onSubmit={handleSendChat}>
+            <form
+              ref={chatBarRef}
+              className={`velaChatInputBar${CHRISTMAS_ENABLED ? ' hasChristmasSnow' : ''}`}
+              onSubmit={handleSendChat}
+            >
+              {CHRISTMAS_ENABLED && (
+                <WatchPartyChristmasSnow
+                  active={chatOpen}
+                  barRef={chatBarRef}
+                  inputRef={chatInputRef}
+                  sendBtnRef={chatSendBtnRef}
+                  textLength={chatDraft.length}
+                />
+              )}
               <textarea
                 ref={chatInputRef}
                 className="velaChatTextarea"
@@ -3979,6 +4111,7 @@ export function VideoPlayerDialog({
                 }}
               />
               <button
+                ref={chatSendBtnRef}
                 type="submit"
                 className="velaSendBtn tapScaleBtn"
                 disabled={!chatDraft.trim()}
@@ -4011,7 +4144,15 @@ export function VideoPlayerDialog({
           defaultAllowAllControls={partyDefaultAllowAll}
           onOpenProfileSettings={() => {
             setPlayerPartyModalOpen(false);
-            onClose();
+            isUnloadingStreamRef.current = true;
+            persistCurrentProgress();
+            try {
+              screen.orientation?.unlock?.();
+            } catch {
+            }
+            if (document.fullscreenElement) {
+              document.exitFullscreen().catch(() => {});
+            }
             onOpenProfileSettings?.();
           }}
           onClose={() => setPlayerPartyModalOpen(false)}

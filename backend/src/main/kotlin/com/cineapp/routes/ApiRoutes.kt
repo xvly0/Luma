@@ -37,7 +37,8 @@ fun Route.apiRoutes() {
             val type = call.request.queryParameters["type"] ?: "all"
             val genreId = call.request.queryParameters["genre"]?.toIntOrNull()
             val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-            call.respond(CatalogService.search(q, type, genreId, page))
+            val sort = call.request.queryParameters["sort"] ?: "views"
+            call.respond(CatalogService.search(q, type, genreId, page, sort))
         }
 
         get("/title/{id}/{slug?}") {
