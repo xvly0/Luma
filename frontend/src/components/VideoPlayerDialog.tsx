@@ -221,7 +221,8 @@ function splitMessageTail(text: string): { lead: string; tail: string; bindTail:
   const lastSpace = text.lastIndexOf(' ');
   const lastBreak = Math.max(lastNewline, lastSpace);
   if (lastBreak < 0) {
-    return { lead: '', tail: text, bindTail: false };
+    // Keep short single-word messages bound to the timestamp so the clock never orphans onto a new line
+    return { lead: '', tail: text, bindTail: text.length > 0 && text.length <= 16 };
   }
   const lead = text.slice(0, lastBreak + 1);
   const tail = text.slice(lastBreak + 1);
@@ -339,6 +340,13 @@ export function VideoPlayerDialog({
     time: 0,
     side: 'center',
   });
+  const videoTapStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    time: number;
+  } | null>(null);
+  const lastTouchTapHandledAtRef = useRef<number>(0);
   const singleTapTimerRef = useRef<number | null>(null);
   const skipAccumRef = useRef<{
     dir: 'back' | 'forward';
@@ -1532,7 +1540,9 @@ export function VideoPlayerDialog({
     if (!container) return;
 
     const tightenBubbles = () => {
-      const rows = Array.from(container.querySelectorAll<HTMLElement>('.velaMsgTextRow'));
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('.velaMsgTextRow')).filter(
+        (row) => row.closest<HTMLElement>('.velaMsgInner')?.dataset.morphing !== '1'
+      );
       if (rows.length === 0) return;
 
       // Phase 1: reset widths in one batch
@@ -1542,13 +1552,14 @@ export function VideoPlayerDialog({
 
       // Phase 2: measure all rows in one read pass (zero interleaved read/write reflow)
       const range = document.createRange();
-      const pendingWrites: Array<{ row: HTMLElement; widthPx: number }> = [];
+      const pendingWrites: Array<{ row: HTMLElement; widthPx: number; beforeH: number }> = [];
       for (const row of rows) {
         const textEl = row.querySelector<HTMLElement>('.velaMsgText');
         if (!textEl) continue;
         const rowRect = row.getBoundingClientRect();
         const unscaledRowW = row.offsetWidth;
-        if (unscaledRowW <= 0 || rowRect.width <= 0) continue;
+        const beforeH = row.offsetHeight;
+        if (unscaledRowW <= 0 || rowRect.width <= 0 || beforeH <= 0) continue;
 
         const scaleX = rowRect.width / unscaledRowW || 1;
         range.selectNodeContents(textEl);
@@ -1573,19 +1584,26 @@ export function VideoPlayerDialog({
           }
         }
 
-        const scaleY = row.offsetHeight > 0 ? rowRect.height / row.offsetHeight || 1 : 1;
+        const scaleY = beforeH > 0 ? rowRect.height / beforeH || 1 : 1;
         const unscaledSpanH = (maxBottom - minTop) / scaleY;
-        if (unscaledSpanH < 24) continue;
+        if (unscaledSpanH < 26) continue;
 
         const usedW = (maxRight - rowRect.left) / scaleX;
-        if (usedW > 0 && unscaledRowW - usedW > 4) {
-          pendingWrites.push({ row, widthPx: Math.ceil(usedW) + 2 });
+        if (usedW > 0 && unscaledRowW - usedW > 6) {
+          pendingWrites.push({ row, widthPx: Math.ceil(usedW) + 3, beforeH });
         }
       }
 
       // Phase 3: apply all width writes in one batch
       for (const { row, widthPx } of pendingWrites) {
         row.style.width = `${widthPx}px`;
+      }
+
+      // Phase 4: safety check — never allow tightening to introduce an extra line break
+      for (const { row, beforeH } of pendingWrites) {
+        if (row.offsetHeight > beforeH + 1) {
+          row.style.width = '';
+        }
       }
     };
 
@@ -1605,6 +1623,7 @@ export function VideoPlayerDialog({
         const lockedTextW = textRowEl ? textRowEl.offsetWidth : 0;
 
         if (endW > 0 && endH > 0 && (Math.abs(endW - morph.width) > 2 || Math.abs(endH - morph.height) > 2)) {
+          innerEl.dataset.morphing = '1';
           if (textRowEl && lockedTextW > 0) {
             textRowEl.style.minWidth = `${lockedTextW}px`;
           }
@@ -1633,6 +1652,7 @@ export function VideoPlayerDialog({
             );
           });
           boxCtrl.then(() => {
+            delete innerEl.dataset.morphing;
             innerEl.style.width = '';
             innerEl.style.height = '';
             innerEl.style.overflow = '';
@@ -1644,6 +1664,7 @@ export function VideoPlayerDialog({
               n.style.opacity = '';
               n.style.transform = '';
             });
+            tightenBubbles();
           });
         }
       }
@@ -1819,7 +1840,8 @@ export function VideoPlayerDialog({
     if (!guardPartyControl()) return;
     const v = videoRef.current;
     if (!v) return;
-    const nextT = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
+    const maxDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Math.max(duration, v.currentTime + Math.max(0, delta));
+    const nextT = Math.max(0, Math.min(maxDur, v.currentTime + delta));
     const wasPlaying = !v.paused && !v.ended;
     v.currentTime = nextT;
     setCurrentTime(nextT);
@@ -1829,7 +1851,7 @@ export function VideoPlayerDialog({
     const now = Date.now();
     const prev = skipAccumRef.current;
     const total = prev.dir === dir && now < prev.expiresAt ? prev.total + Math.abs(delta) : Math.abs(delta);
-    skipAccumRef.current = { dir, total, expiresAt: now + 900 };
+    skipAccumRef.current = { dir, total, expiresAt: now + 1100 };
 
     setSkipFeedback((cur) => ({
       dir,
@@ -1841,8 +1863,97 @@ export function VideoPlayerDialog({
     skipToastTimerRef.current = window.setTimeout(() => {
       setSkipFeedback(null);
       skipAccumRef.current = { dir: 'forward', total: 0, expiresAt: 0 };
-    }, 900);
+    }, 1100);
     bumpHud();
+  };
+
+  const handleVideoSurfaceTap = (
+    clientX: number,
+    target: HTMLElement | null,
+    paneEl: HTMLElement
+  ) => {
+    if (
+      typingPip ||
+      pipPointerDownActiveRef.current ||
+      Date.now() < pipExitGuardUntilRef.current
+    ) {
+      pipPointerDownActiveRef.current = false;
+      if (typingPip) {
+        pipExitGuardUntilRef.current = Date.now() + 650;
+        if (videoPaneRef.current) {
+          pipFlipStartRef.current = videoPaneRef.current.getBoundingClientRect();
+        }
+        chatInputRef.current?.blur();
+        setChatInputFocused(false);
+      }
+      return;
+    }
+    if (
+      target?.closest(
+        'button, input, a, [role="slider"], .sincroProgressRow, .velaSettingsPanel, .velaChatBubbles'
+      )
+    ) {
+      return;
+    }
+    if (openMenu !== 'none') {
+      setOpenMenu('none');
+      bumpHud();
+      return;
+    }
+    const rect = paneEl.getBoundingClientRect();
+    const relX = rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+    const tapSide: 'left' | 'right' | 'center' =
+      relX < 0.36 ? 'left' : relX > 0.64 ? 'right' : 'center';
+    const now = Date.now();
+
+    if (tapSide === 'center') {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = { time: 0, side: 'center' };
+      togglePlay();
+      return;
+    }
+
+    const activeAccum = skipAccumRef.current;
+    const matchesActiveDir =
+      now < activeAccum.expiresAt &&
+      ((tapSide === 'left' && activeAccum.dir === 'back') ||
+        (tapSide === 'right' && activeAccum.dir === 'forward'));
+
+    if (matchesActiveDir) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      skip(tapSide === 'left' ? -skipSeconds : skipSeconds);
+      return;
+    }
+
+    if (
+      lastTapRef.current.side === tapSide &&
+      now - lastTapRef.current.time < 360
+    ) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = { time: 0, side: 'center' };
+      skip(tapSide === 'left' ? -skipSeconds : skipSeconds);
+      return;
+    }
+
+    lastTapRef.current = { time: now, side: tapSide };
+    if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = window.setTimeout(() => {
+      singleTapTimerRef.current = null;
+      if (hudVisible) {
+        setHudVisible(false);
+      } else {
+        bumpHud();
+      }
+    }, 240);
   };
 
   const handleSetFitMode = (mode: VideoFitMode) => {
@@ -2764,11 +2875,12 @@ export function VideoPlayerDialog({
           ref={videoPaneRef}
           className="playerVideoPane"
           onMouseMove={() => bumpHud()}
-          onPointerDown={() => {
+          onPointerDown={(e) => {
             if (typingPip || Date.now() < pipExitGuardUntilRef.current) {
               // Guard against mobile blur-before-click race & slow taps so tapping PiP NEVER pauses video
               pipPointerDownActiveRef.current = true;
               pipExitGuardUntilRef.current = Date.now() + 650;
+              videoTapStartRef.current = null;
               if (typingPip) {
                 if (videoPaneRef.current) {
                   pipFlipStartRef.current = videoPaneRef.current.getBoundingClientRect();
@@ -2778,91 +2890,44 @@ export function VideoPlayerDialog({
               }
             } else {
               pipPointerDownActiveRef.current = false;
+              if (e.pointerType === 'touch' && e.isPrimary) {
+                videoTapStartRef.current = {
+                  pointerId: e.pointerId,
+                  x: e.clientX,
+                  y: e.clientY,
+                  time: Date.now(),
+                };
+              } else {
+                videoTapStartRef.current = null;
+              }
             }
           }}
-          onClick={(e) => {
+          onPointerUp={(e) => {
+            const start = videoTapStartRef.current;
+            if (!start || e.pointerType !== 'touch' || e.pointerId !== start.pointerId) return;
+            videoTapStartRef.current = null;
+            const dt = Date.now() - start.time;
+            const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+            if (dt > 360 || dist > 26) return;
+            const target = e.target as HTMLElement | null;
             if (
-              typingPip ||
-              pipPointerDownActiveRef.current ||
-              Date.now() < pipExitGuardUntilRef.current
-            ) {
-              pipPointerDownActiveRef.current = false;
-              if (typingPip) {
-                pipExitGuardUntilRef.current = Date.now() + 650;
-                if (videoPaneRef.current) {
-                  pipFlipStartRef.current = videoPaneRef.current.getBoundingClientRect();
-                }
-                chatInputRef.current?.blur();
-                setChatInputFocused(false);
-              }
-              return;
-            }
-            if (
-              (e.target as HTMLElement).closest(
-                'button, input, .velaSettingsPanel, .sincroBottomOverlay, .velaChatBubbles'
+              target?.closest(
+                'button, input, a, [role="slider"], .sincroProgressRow, .velaSettingsPanel, .velaChatBubbles'
               )
             ) {
               return;
             }
-            if (openMenu !== 'none') {
-              setOpenMenu('none');
-              bumpHud();
+            lastTouchTapHandledAtRef.current = Date.now();
+            handleVideoSurfaceTap(e.clientX, target, e.currentTarget);
+          }}
+          onPointerCancel={() => {
+            videoTapStartRef.current = null;
+          }}
+          onClick={(e) => {
+            if (Date.now() - lastTouchTapHandledAtRef.current < 450) {
               return;
             }
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
-            const tapSide: 'left' | 'right' | 'center' =
-              relX < 0.3 ? 'left' : relX > 0.7 ? 'right' : 'center';
-            const now = Date.now();
-
-            if (tapSide === 'center') {
-              if (singleTapTimerRef.current) {
-                window.clearTimeout(singleTapTimerRef.current);
-                singleTapTimerRef.current = null;
-              }
-              lastTapRef.current = { time: 0, side: 'center' };
-              togglePlay();
-              return;
-            }
-
-            const activeAccum = skipAccumRef.current;
-            const matchesActiveDir =
-              now < activeAccum.expiresAt &&
-              ((tapSide === 'left' && activeAccum.dir === 'back') ||
-                (tapSide === 'right' && activeAccum.dir === 'forward'));
-
-            if (matchesActiveDir) {
-              if (singleTapTimerRef.current) {
-                window.clearTimeout(singleTapTimerRef.current);
-                singleTapTimerRef.current = null;
-              }
-              skip(tapSide === 'left' ? -skipSeconds : skipSeconds);
-              return;
-            }
-
-            if (
-              lastTapRef.current.side === tapSide &&
-              now - lastTapRef.current.time < 290
-            ) {
-              if (singleTapTimerRef.current) {
-                window.clearTimeout(singleTapTimerRef.current);
-                singleTapTimerRef.current = null;
-              }
-              lastTapRef.current = { time: 0, side: 'center' };
-              skip(tapSide === 'left' ? -skipSeconds : skipSeconds);
-              return;
-            }
-
-            lastTapRef.current = { time: now, side: tapSide };
-            if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
-            singleTapTimerRef.current = window.setTimeout(() => {
-              singleTapTimerRef.current = null;
-              if (hudVisible) {
-                setHudVisible(false);
-              } else {
-                bumpHud();
-              }
-            }, 210);
+            handleVideoSurfaceTap(e.clientX, e.target as HTMLElement | null, e.currentTarget);
           }}
         >
           <AnimatePresence>

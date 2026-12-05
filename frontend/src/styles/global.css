@@ -3709,6 +3709,7 @@ dialog.playerDialog {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  touch-action: manipulation;
   z-index: 15;
 }
 
@@ -6140,7 +6141,7 @@ dialog.playerDialog {
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   user-select: text;
   -webkit-user-select: text;
 }
