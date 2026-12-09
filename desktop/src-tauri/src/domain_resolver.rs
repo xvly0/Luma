@@ -177,9 +177,11 @@ impl DomainResolver {
                 }
             }
             for d in [
+                "https://streamingcommunityz.place",
+                "https://streamingcommunityz.nexus",
+                "https://streamingcommunityz.org",
                 "https://streamingcommunityz.mov",
                 "https://streamingcommunityz.dad",
-                "https://streamingcommunityz.nexus",
                 "https://streamingcommunityz.boo",
             ] {
                 let s = d.to_string();
@@ -328,10 +330,12 @@ impl DomainResolver {
             }
         }
 
+        let probe_timeout = Duration::from_secs(6);
         for candidate in candidates {
             let req = self
                 .client
-                .get(&candidate)
+                .head(&candidate)
+                .timeout(probe_timeout)
                 .header(HEADER_USER_AGENT, USER_AGENT)
                 .header(ACCEPT_LANGUAGE, "it-IT,it;q=0.9,en-US;q=0.8");
             if let Ok(resp) = req.send().await {

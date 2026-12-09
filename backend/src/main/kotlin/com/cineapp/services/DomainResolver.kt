@@ -15,9 +15,11 @@ object DomainResolver {
 
     private val seedDomains = listOfNotNull(
         System.getenv("SC_BASE_URL")?.trimEnd('/'),
+        "https://streamingcommunityz.place",
+        "https://streamingcommunityz.nexus",
+        "https://streamingcommunityz.org",
         "https://streamingcommunityz.mov",
         "https://streamingcommunityz.dad",
-        "https://streamingcommunityz.nexus",
         "https://streamingcommunityz.boo"
     ).distinct()
 
@@ -87,21 +89,25 @@ object DomainResolver {
     suspend fun fetchText(path: String, acceptJson: Boolean = false): Pair<String, String> {
         val base = ensureActiveDomain()
         val url = if (path.startsWith("http")) path else base + path
-        val resp = httpClient.get(url) {
-            header(HttpHeaders.UserAgent, USER_AGENT)
-            header(HttpHeaders.AcceptLanguage, "it-IT,it;q=0.9,en-US;q=0.8")
-            header(HttpHeaders.Referrer, "$base/")
-            if (acceptJson) {
-                header(HttpHeaders.Accept, "application/json")
+        try {
+            val resp = httpClient.get(url) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.AcceptLanguage, "it-IT,it;q=0.9,en-US;q=0.8")
+                header(HttpHeaders.Referrer, "$base/")
+                if (acceptJson) {
+                    header(HttpHeaders.Accept, "application/json")
+                }
             }
-        }
-        if (resp.status.value == 200) {
-            val finalUri = URI(resp.request.url.toString())
-            val resolvedHost = "${finalUri.scheme}://${finalUri.host}"
-            if (resolvedHost.contains("streamingcommunity")) {
-                activeDomain = resolvedHost
+            if (resp.status.value == 200) {
+                val finalUri = URI(resp.request.url.toString())
+                val resolvedHost = "${finalUri.scheme}://${finalUri.host}"
+                if (resolvedHost.contains("streamingcommunity")) {
+                    activeDomain = resolvedHost
+                    activeCdnUrl = resolvedHost.replace("://", "://cdn.")
+                }
+                return resolvedHost to resp.bodyAsText()
             }
-            return resolvedHost to resp.bodyAsText()
+        } catch (_: Exception) {
         }
         val refreshed = ensureActiveDomain(forceRefresh = true)
         val retryUrl = if (path.startsWith("http")) path else refreshed + path

@@ -4,6 +4,7 @@ import com.cineapp.models.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -167,7 +168,9 @@ object CatalogService {
         homeCache[normFilter]?.let { if (now - it.timestamp < HOME_TTL) return it.value }
 
         val response = coroutineScope {
-            val genresDef = async { runCatching { getGenres() }.getOrDefault(emptyList()) }
+            val genresDef = async {
+                runCatching { withTimeoutOrNull(2200L) { getGenres() } }.getOrNull().orEmpty()
+            }
             val trendingDef = async { fetchArchiveJson(type = normFilter, sort = "views", page = 1).first }
             val latestDef = async { fetchArchiveJson(type = normFilter, sort = "release_date", page = 1).first }
             val recentDef = async { fetchArchiveJson(type = normFilter, sort = "created_at", page = 1).first }
@@ -203,13 +206,15 @@ object CatalogService {
             val heroItems = heroPool.map { candidate ->
                 async {
                     runCatching {
-                        val det = getTitleDetail(candidate.id, candidate.slug)
-                        candidate.copy(
-                            plot = det.plot,
-                            backdrop = det.backdrop.ifEmpty { candidate.backdrop },
-                            genres = det.genres.map { it.name }
-                        )
-                    }.getOrDefault(candidate)
+                        withTimeoutOrNull(1800L) {
+                            val det = getTitleDetail(candidate.id, candidate.slug)
+                            candidate.copy(
+                                plot = det.plot,
+                                backdrop = det.backdrop.ifEmpty { candidate.backdrop },
+                                genres = det.genres.map { it.name }
+                            )
+                        }
+                    }.getOrNull() ?: candidate
                 }
             }.awaitAll()
 

@@ -325,7 +325,16 @@ impl CatalogService {
             comedy_res,
             anim_res,
         ) = tokio::join!(
-            self.get_genres(),
+            async {
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(2200),
+                    self.get_genres(),
+                )
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default()
+            },
             self.fetch_archive_json(Some(norm_filter), "views", None, 1),
             self.fetch_archive_json(Some(norm_filter), "release_date", None, 1),
             self.fetch_archive_json(Some(norm_filter), "created_at", None, 1),
@@ -353,7 +362,7 @@ impl CatalogService {
             self.fetch_archive_json(Some(norm_filter), "views", Some(19), 1),
         );
 
-        let genres = genres_res.unwrap_or_default();
+        let genres = genres_res;
         let trending = trending_res?.0;
         let latest = latest_res?.0;
         let recent = recent_res?.0;
@@ -382,8 +391,13 @@ impl CatalogService {
         }
 
         let hero_futures = hero_pool.into_iter().map(|candidate| async move {
-            match self.get_title_detail(candidate.id, &candidate.slug, false).await {
-                Ok(det) => {
+            let res = tokio::time::timeout(
+                std::time::Duration::from_millis(1800),
+                self.get_title_detail(candidate.id, &candidate.slug, false),
+            )
+            .await;
+            match res {
+                Ok(Ok(det)) => {
                     let mut enriched = candidate.clone();
                     enriched.plot = det.plot;
                     if !det.backdrop.is_empty() {
@@ -392,7 +406,7 @@ impl CatalogService {
                     enriched.genres = det.genres.into_iter().map(|g| g.name).collect();
                     enriched
                 }
-                Err(_) => candidate,
+                _ => candidate,
             }
         });
         let hero_items: Vec<MediaItem> = join_all(hero_futures).await;
