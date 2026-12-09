@@ -2,6 +2,8 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Heart, Info, Plus, Trash2 } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import { registerBackHandler } from '../utils/backGuard';
 import type { MediaItem, WatchProgressItem } from '../types';
 
@@ -30,6 +32,7 @@ export function PeekModal({
   onToggleFavorite,
   onRemoveContinue,
 }: PeekModalProps) {
+  const lg = useMobileLiquidGlass();
   useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
@@ -125,85 +128,186 @@ export function PeekModal({
 
             {/* Staggered Liquid Glass action menu (Aniwe / iOS Haptic Touch style) */}
             <motion.div
-              className="peekMenuPanel"
+              className={`peekMenuPanel${lg.enabled ? ' isLiquidGlass' : ''}`}
               initial={{ opacity: 0, y: 18, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.95 }}
               transition={{ duration: 0.32, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
             >
-              <button
-                type="button"
-                className="peekMenuBtn primary tapScaleBtn"
-                onClick={() => {
-                  onClose();
-                  onPlay(item);
-                }}
-              >
-                <span className="peekMenuIcon">
-                  <PlaySolidIcon size={17} />
-                </span>
-                <span>{playLabel}</span>
-              </button>
+              {lg.enabled ? (
+                <LiquidGlassSurface
+                  preset="dialog"
+                  variant="regular"
+                  theme="dark"
+                  shape="rounded-rect"
+                  cornerRadius={22}
+                  blur={Math.max(6, lg.blur)}
+                  refractionHeight={20}
+                  refractionAmount={Math.max(22, lg.refraction)}
+                  surfaceColor={`rgba(22, 24, 32, ${Math.min(0.65, 0.42 + lg.surfaceOpacity * 0.6).toFixed(2)})`}
+                  chromaticAberration={lg.chromatic ? 0.4 : 0}
+                  className="lumaPeekGlassSurface"
+                >
+                  <div className="lumaPeekPrimaryWrap">
+                    <LiquidButton
+                      variant="tinted"
+                      tint={lg.primaryTint}
+                      theme="dark"
+                      shape="capsule"
+                      size="md"
+                      fullWidth
+                      blur={3}
+                      refractionHeight={10}
+                      refractionAmount={18}
+                      style={{ color: lg.primaryTintText }}
+                      onClick={() => {
+                        onClose();
+                        onPlay(item);
+                      }}
+                      icon={<PlaySolidIcon size={16} />}
+                    >
+                      <span>{playLabel}</span>
+                    </LiquidButton>
+                  </div>
 
-              <div className="peekMenuDivider" />
-
-              <button
-                type="button"
-                className="peekMenuBtn tapScaleBtn"
-                onClick={() => {
-                  onClose();
-                  onOpenDetail(item);
-                }}
-              >
-                <span className="peekMenuIcon">
-                  <Info size={18} strokeWidth={2} />
-                </span>
-                <span>Apri scheda</span>
-              </button>
-
-              <button
-                type="button"
-                className="peekMenuBtn tapScaleBtn"
-                onClick={() => onToggleSave(item)}
-              >
-                <span className="peekMenuIcon">
-                  {saved ? <Check size={18} strokeWidth={2.3} /> : <Plus size={18} strokeWidth={2.1} />}
-                </span>
-                <span>{saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`peekMenuBtn tapScaleBtn${favorite ? ' isFavorite' : ''}`}
-                onClick={() => onToggleFavorite(item)}
-              >
-                <span className="peekMenuIcon">
-                  <Heart
-                    size={18}
-                    strokeWidth={2.1}
-                    fill={favorite ? 'currentColor' : 'none'}
-                  />
-                </span>
-                <span>{favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}</span>
-              </button>
-
-              {progress && onRemoveContinue && (
-                <>
                   <div className="peekMenuDivider" />
+
                   <button
                     type="button"
-                    className="peekMenuBtn danger tapScaleBtn"
+                    className="peekMenuBtn tapScaleBtn"
                     onClick={() => {
-                      onRemoveContinue(item.id);
                       onClose();
+                      onOpenDetail(item);
                     }}
                   >
                     <span className="peekMenuIcon">
-                      <Trash2 size={17} strokeWidth={2} />
+                      <Info size={18} strokeWidth={2} />
                     </span>
-                    <span>Rimuovi da Continua</span>
+                    <span>Apri scheda</span>
                   </button>
+
+                  <button
+                    type="button"
+                    className="peekMenuBtn tapScaleBtn"
+                    onClick={() => onToggleSave(item)}
+                  >
+                    <span className="peekMenuIcon">
+                      {saved ? <Check size={18} strokeWidth={2.3} /> : <Plus size={18} strokeWidth={2.1} />}
+                    </span>
+                    <span>{saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`peekMenuBtn tapScaleBtn${favorite ? ' isFavorite' : ''}`}
+                    onClick={() => onToggleFavorite(item)}
+                  >
+                    <span className="peekMenuIcon">
+                      <Heart
+                        size={18}
+                        strokeWidth={2.1}
+                        fill={favorite ? 'currentColor' : 'none'}
+                      />
+                    </span>
+                    <span>{favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}</span>
+                  </button>
+
+                  {progress && onRemoveContinue && (
+                    <>
+                      <div className="peekMenuDivider" />
+                      <button
+                        type="button"
+                        className="peekMenuBtn danger tapScaleBtn"
+                        onClick={() => {
+                          onRemoveContinue(item.id);
+                          onClose();
+                        }}
+                      >
+                        <span className="peekMenuIcon">
+                          <Trash2 size={17} strokeWidth={2} />
+                        </span>
+                        <span>Rimuovi da Continua</span>
+                      </button>
+                    </>
+                  )}
+                </LiquidGlassSurface>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="peekMenuBtn primary tapScaleBtn"
+                    onClick={() => {
+                      onClose();
+                      onPlay(item);
+                    }}
+                  >
+                    <span className="peekMenuIcon">
+                      <PlaySolidIcon size={17} />
+                    </span>
+                    <span>{playLabel}</span>
+                  </button>
+
+                  <div className="peekMenuDivider" />
+
+                  <button
+                    type="button"
+                    className="peekMenuBtn tapScaleBtn"
+                    onClick={() => {
+                      onClose();
+                      onOpenDetail(item);
+                    }}
+                  >
+                    <span className="peekMenuIcon">
+                      <Info size={18} strokeWidth={2} />
+                    </span>
+                    <span>Apri scheda</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="peekMenuBtn tapScaleBtn"
+                    onClick={() => onToggleSave(item)}
+                  >
+                    <span className="peekMenuIcon">
+                      {saved ? <Check size={18} strokeWidth={2.3} /> : <Plus size={18} strokeWidth={2.1} />}
+                    </span>
+                    <span>{saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`peekMenuBtn tapScaleBtn${favorite ? ' isFavorite' : ''}`}
+                    onClick={() => onToggleFavorite(item)}
+                  >
+                    <span className="peekMenuIcon">
+                      <Heart
+                        size={18}
+                        strokeWidth={2.1}
+                        fill={favorite ? 'currentColor' : 'none'}
+                      />
+                    </span>
+                    <span>{favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}</span>
+                  </button>
+
+                  {progress && onRemoveContinue && (
+                    <>
+                      <div className="peekMenuDivider" />
+                      <button
+                        type="button"
+                        className="peekMenuBtn danger tapScaleBtn"
+                        onClick={() => {
+                          onRemoveContinue(item.id);
+                          onClose();
+                        }}
+                      >
+                        <span className="peekMenuIcon">
+                          <Trash2 size={17} strokeWidth={2} />
+                        </span>
+                        <span>Rimuovi da Continua</span>
+                      </button>
+                    </>
+                  )}
                 </>
               )}
             </motion.div>

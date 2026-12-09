@@ -15,6 +15,7 @@ import { TopHeader } from './components/TopHeader';
 import { UpdateModal } from './components/UpdateModal';
 import { VideoPlayerDialog } from './components/VideoPlayerDialog';
 import { WatchPartyModal } from './components/WatchPartyModal';
+import { MobileLiquidGlassProvider } from './components/MobileLiquidGlassContext';
 import {
   dismissUpdate,
   fetchUpdateStatus,
@@ -1046,6 +1047,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={settings.reducedMotion ? 'always' : 'user'}>
+      <MobileLiquidGlassProvider settings={settings}>
       <div className="appShell">
         <TopHeader
           hidden={chromeHidden}
@@ -1454,6 +1456,7 @@ export default function App() {
           onChangeRequest={(next) => setPlaybackReq(next)}
         />
       </div>
+      </MobileLiquidGlassProvider>
     </MotionConfig>
   );
 }

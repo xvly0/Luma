@@ -3,6 +3,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Download, ShieldAlert } from 'lucide-react';
 import { formatBytes, type UpdateStatus } from '../utils/updater';
 import { registerBackHandler } from '../utils/backGuard';
+import { useLiquidModalSpring } from '../utils/useLiquidModalSpring';
+import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 
 interface UpdateModalProps {
   open: boolean;
@@ -67,6 +70,9 @@ export function UpdateModal({
   onRequestPermission,
   onDismiss,
 }: UpdateModalProps) {
+  const lg = useMobileLiquidGlass();
+  const isVisible = Boolean(open && status && status.version);
+  const modalSpring = useLiquidModalSpring(isVisible, lg.enabled);
   const isBusy =
     status?.state === 'downloading' ||
     status?.state === 'installing' ||
@@ -126,6 +132,150 @@ export function UpdateModal({
     subtitle = sizeLabel ? `${sizeLabel} · ${errText}` : errText;
   }
 
+  const inner = status && version ? (
+    <>
+      <div className={`updateModalIcon${needsPerm ? ' isWarn' : ''}`} aria-hidden="true">
+        {needsPerm ? <ShieldAlert size={22} /> : <Download size={22} />}
+      </div>
+
+      <h2 className="updateModalTitle">v{version} disponibile</h2>
+
+      {subtitle && (
+        <p className={`updateModalSub${status.state === 'failed' ? ' isError' : ''}`}>
+          {subtitle}
+        </p>
+      )}
+
+      {notes.length > 0 && (
+        <div className="updateModalNotes">
+          {notes.map((block, i) => {
+            if (block.kind === 'gap') return <div key={i} className="updateNoteGap" />;
+            if (block.kind === 'heading') {
+              return (
+                <div key={i} className="updateNoteHeading">
+                  {renderInlineBold(block.text)}
+                </div>
+              );
+            }
+            if (block.kind === 'bullet') {
+              return (
+                <div key={i} className="updateNoteLine">
+                  <span className="updateNoteBullet">•</span>
+                  <span>{renderInlineBold(block.text)}</span>
+                </div>
+              );
+            }
+            return (
+              <div key={i} className="updateNoteLine">
+                {renderInlineBold(block.text)}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {isBusy ? (
+        <div className="updateProgressWrap">
+          <div className="updateProgressTrack">
+            <div
+              className={`updateProgressFill${pct === null ? ' isIndeterminate' : ''}`}
+              style={pct !== null ? { width: `${pct}%` } : undefined}
+            />
+          </div>
+          <span className="updateProgressLabel">{progressText}</span>
+        </div>
+      ) : lg.enabled ? (
+        <div className="updateModalActions isLiquidGlass">
+          <LiquidButton
+            variant="regular"
+            theme="dark"
+            shape="capsule"
+            size="md"
+            fullWidth
+            onClick={onDismiss}
+          >
+            Più tardi
+          </LiquidButton>
+          <LiquidButton
+            variant="tinted"
+            tint={needsPerm ? lg.amberTint : lg.primaryTint}
+            theme="dark"
+            shape="capsule"
+            size="md"
+            fullWidth
+            style={{ color: needsPerm ? '#ffffff' : lg.primaryTintText }}
+            onClick={needsPerm ? onRequestPermission : onInstall}
+          >
+            {needsPerm ? 'Consenti' : 'Aggiorna'}
+          </LiquidButton>
+        </div>
+      ) : (
+        <div className="updateModalActions">
+          <button
+            type="button"
+            className="updateModalBtn secondary tapScaleBtn"
+            onClick={onDismiss}
+          >
+            Più tardi
+          </button>
+          <button
+            type="button"
+            className="updateModalBtn primary tapScaleBtn"
+            onClick={needsPerm ? onRequestPermission : onInstall}
+          >
+            {needsPerm ? 'Consenti' : 'Aggiorna'}
+          </button>
+        </div>
+      )}
+    </>
+  ) : null;
+
+  if (lg.enabled) {
+    if (!modalSpring.mounted || !inner) return null;
+    return (
+      <div
+        className="partyModalOverlay isLiquidGlass"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Aggiornamento v${version}`}
+        style={{ pointerEvents: open ? 'auto' : 'none' }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !isBusy && open) onDismiss();
+        }}
+      >
+        <div
+          ref={modalSpring.scrimRef}
+          className="lumaDialogScrim"
+          onClick={() => {
+            if (!isBusy && open) onDismiss();
+          }}
+          aria-hidden="true"
+        />
+        <div className="updateModalCard isLiquidGlass">
+          <LiquidGlassSurface
+            ref={modalSpring.surfaceRef}
+            preset="dialog"
+            variant="regular"
+            theme="dark"
+            shape="rounded-rect"
+            cornerRadius={32}
+            blur={8}
+            refractionHeight={24}
+            refractionAmount={48}
+            depthEffect={1.0}
+            surfaceColor="rgba(18, 18, 18, 0.40)"
+            highlight={{ style: 'plain', width: 0.65, blurRadius: 0.25, alpha: 0.38 }}
+            chromaticAberration={lg.chromatic ? 0.35 : 0}
+            initialSize={{ width: 340, height: 320 }}
+            className="lumaModalGlassSurface"
+          >
+            {inner}
+          </LiquidGlassSurface>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <AnimatePresence>
       {open && status && version && (
@@ -150,74 +300,7 @@ export function UpdateModal({
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
           >
-            <div className={`updateModalIcon${needsPerm ? ' isWarn' : ''}`} aria-hidden="true">
-              {needsPerm ? <ShieldAlert size={22} /> : <Download size={22} />}
-            </div>
-
-            <h2 className="updateModalTitle">v{version} disponibile</h2>
-
-            {subtitle && (
-              <p className={`updateModalSub${status.state === 'failed' ? ' isError' : ''}`}>
-                {subtitle}
-              </p>
-            )}
-
-            {notes.length > 0 && (
-              <div className="updateModalNotes">
-                {notes.map((block, i) => {
-                  if (block.kind === 'gap') return <div key={i} className="updateNoteGap" />;
-                  if (block.kind === 'heading') {
-                    return (
-                      <div key={i} className="updateNoteHeading">
-                        {renderInlineBold(block.text)}
-                      </div>
-                    );
-                  }
-                  if (block.kind === 'bullet') {
-                    return (
-                      <div key={i} className="updateNoteLine">
-                        <span className="updateNoteBullet">•</span>
-                        <span>{renderInlineBold(block.text)}</span>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div key={i} className="updateNoteLine">
-                      {renderInlineBold(block.text)}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {isBusy ? (
-              <div className="updateProgressWrap">
-                <div className="updateProgressTrack">
-                  <div
-                    className={`updateProgressFill${pct === null ? ' isIndeterminate' : ''}`}
-                    style={pct !== null ? { width: `${pct}%` } : undefined}
-                  />
-                </div>
-                <span className="updateProgressLabel">{progressText}</span>
-              </div>
-            ) : (
-              <div className="updateModalActions">
-                <button
-                  type="button"
-                  className="updateModalBtn secondary tapScaleBtn"
-                  onClick={onDismiss}
-                >
-                  Più tardi
-                </button>
-                <button
-                  type="button"
-                  className="updateModalBtn primary tapScaleBtn"
-                  onClick={needsPerm ? onRequestPermission : onInstall}
-                >
-                  {needsPerm ? 'Consenti' : 'Aggiorna'}
-                </button>
-              </div>
-            )}
+            {inner}
           </motion.div>
         </motion.div>
       )}

@@ -36,6 +36,8 @@ import { searchCatalog } from '../api';
 import { addRecentSearch, getRecentSearches, removeRecentSearch } from '../storage';
 import { formatGenreLabel } from './ExploreView';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { LiquidGlassSurface } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import { makeLongPressProps } from '../utils/longPress';
 import type { GenreItem, MediaFilter, MediaItem } from '../types';
 
@@ -94,6 +96,7 @@ export const SearchView = React.memo(function SearchView({
   onLongPress,
   onExploreGenre,
 }: SearchViewProps) {
+  const lg = useMobileLiquidGlass();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<MediaFilter>('all');
@@ -154,38 +157,83 @@ export const SearchView = React.memo(function SearchView({
     <div className="viewShell searchViewShell">
       <h1 className="viewHeading">Cerca</h1>
 
-      <div className="searchBarBox">
-        <Search size={19} className="searchBarIcon" />
-        <input
-          ref={inputRef}
-          type="text"
-          className="searchBarInput"
-          placeholder="Titoli, serie TV, saghe o registi…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <AnimatePresence>
-          {query && (
-            <motion.button
-              key="search-clear-x"
-              type="button"
-              className="searchBarClear tapScaleBtn"
-              aria-label="Cancella ricerca"
-              initial={{ opacity: 0, scale: 0.65, rotate: -45 }}
-              animate={{ opacity: 1, scale: 1, rotate: 0 }}
-              exit={{ opacity: 0, scale: 0.65, rotate: 45 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              onClick={() => {
-                setQuery('');
-                setTypeFilter('all');
-                inputRef.current?.focus();
-              }}
-            >
-              <X size={15} />
-            </motion.button>
-          )}
-        </AnimatePresence>
-      </div>
+      {lg.enabled ? (
+        <LiquidGlassSurface
+          variant="regular"
+          theme="dark"
+          shape="capsule"
+          blur={lg.blur}
+          refractionHeight={14}
+          refractionAmount={Math.min(24, lg.refraction)}
+          surfaceColor={lg.neutralSurface}
+          chromaticAberration={lg.chromatic ? 0.45 : 0}
+          className="searchBarBox lumaSearchBarGlass"
+        >
+          <Search size={19} className="searchBarIcon" />
+          <input
+            ref={inputRef}
+            type="text"
+            className="searchBarInput"
+            placeholder="Titoli, serie TV, saghe o registi…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <AnimatePresence>
+            {query && (
+              <motion.button
+                key="search-clear-x"
+                type="button"
+                className="searchBarClear tapScaleBtn"
+                aria-label="Cancella ricerca"
+                initial={{ opacity: 0, scale: 0.65, rotate: -45 }}
+                animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                exit={{ opacity: 0, scale: 0.65, rotate: 45 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => {
+                  setQuery('');
+                  setTypeFilter('all');
+                  inputRef.current?.focus();
+                }}
+              >
+                <X size={15} />
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </LiquidGlassSurface>
+      ) : (
+        <div className="searchBarBox">
+          <Search size={19} className="searchBarIcon" />
+          <input
+            ref={inputRef}
+            type="text"
+            className="searchBarInput"
+            placeholder="Titoli, serie TV, saghe o registi…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <AnimatePresence>
+            {query && (
+              <motion.button
+                key="search-clear-x"
+                type="button"
+                className="searchBarClear tapScaleBtn"
+                aria-label="Cancella ricerca"
+                initial={{ opacity: 0, scale: 0.65, rotate: -45 }}
+                animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                exit={{ opacity: 0, scale: 0.65, rotate: 45 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => {
+                  setQuery('');
+                  setTypeFilter('all');
+                  inputRef.current?.focus();
+                }}
+              >
+                <X size={15} />
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
       {showingResults && (
         <div className="searchControlsRow tabFadeIn">

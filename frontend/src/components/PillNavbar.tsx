@@ -1,7 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Search, X } from 'lucide-react';
 import { ExploreCustomIcon, HomeCustomIcon, LibraryCustomIcon, NewsGridIcon } from './Icons';
+import { LiquidBottomTabs, type LiquidTabItem } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import type { NavTab } from '../types';
 
 interface PillNavbarProps {
@@ -24,6 +26,7 @@ export const PillNavbar = React.memo(function PillNavbar({
   hidden = false,
   onSelect,
 }: PillNavbarProps) {
+  const lg = useMobileLiquidGlass();
   const activePillIdx = PILL_ITEMS.findIndex((item) => item.id === activeTab);
   const isSearchActive = activeTab === 'search';
 
@@ -54,6 +57,89 @@ export const PillNavbar = React.memo(function PillNavbar({
       return () => window.cancelAnimationFrame(raf);
     }
   }, [hidden]);
+
+  const liquidTabItems = useMemo<LiquidTabItem[]>(() => {
+    return PILL_ITEMS.map((item) => {
+      const isActive = activeTab === item.id;
+      const hasDot = item.id === 'library' && libraryCount > 0 && !isActive;
+      let icon: React.ReactNode = null;
+      if (item.id === 'home') icon = <HomeCustomIcon active={isActive} size={21} />;
+      else if (item.id === 'news') icon = <NewsGridIcon active={isActive} size={20} />;
+      else if (item.id === 'explore') icon = <ExploreCustomIcon active={isActive} size={21} />;
+      else icon = <LibraryCustomIcon active={isActive} size={20} />;
+      return {
+        id: item.id,
+        label: item.label,
+        icon,
+        badge: hasDot ? true : undefined,
+      };
+    });
+  }, [activeTab, libraryCount]);
+
+  if (lg.enabled) {
+    const activeNonSearchId =
+      activePillIdx >= 0
+        ? PILL_ITEMS[activePillIdx].id
+        : PILL_ITEMS[lastPillIdxRef.current]?.id || 'home';
+
+    return (
+      <div className={`pillNavWrap isLiquidGlass${hidden ? ' isHidden' : ''}`}>
+        <div className="pillDockRow isLiquidGlass">
+          <LiquidBottomTabs
+            items={liquidTabItems}
+            activeId={activeNonSearchId}
+            onChange={(id) => onSelect(id as NavTab)}
+            variant="regular"
+            theme="dark"
+            accentColor={lg.navActiveColor}
+            barBlur={lg.blur}
+            barRefractionAmount={lg.refraction}
+            barSurfaceColor={lg.neutralSurface}
+            chromaticAberration={lg.chromatic ? 0.75 : 0}
+            showLabels
+            ariaLabel="Navigazione principale"
+            className={`lumaLiquidTabs${isSearchActive ? ' isSearchActive' : ''}`}
+            fab={{
+              label: isSearchActive ? 'Chiudi ricerca' : 'Cerca',
+              active: isSearchActive,
+              variant: isSearchActive ? 'tinted' : 'regular',
+              tint: isSearchActive ? lg.primaryTint : undefined,
+              surfaceColor: isSearchActive ? undefined : lg.neutralSurface,
+              blur: isSearchActive ? Math.max(1.5, lg.blur * 0.6) : lg.blur,
+              refractionAmount: lg.refraction,
+              onClick: () =>
+                onSelect(
+                  isSearchActive ? PILL_ITEMS[lastPillIdxRef.current]?.id || 'home' : 'search'
+                ),
+              icon: (
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={isSearchActive ? 'fab-close' : 'fab-search'}
+                    initial={{ opacity: 0, scale: 0.65, rotate: isSearchActive ? -45 : 45 }}
+                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                    exit={{ opacity: 0, scale: 0.65, rotate: isSearchActive ? 45 : -45 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: isSearchActive ? lg.primaryTintText : '#ffffff',
+                    }}
+                  >
+                    {isSearchActive ? (
+                      <X size={21} strokeWidth={2.3} />
+                    ) : (
+                      <Search size={21} strokeWidth={2.15} />
+                    )}
+                  </motion.span>
+                </AnimatePresence>
+              ),
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`pillNavWrap${hidden ? ' isHidden' : ''}`}>

@@ -8534,3 +8534,536 @@ dialog.playerDialog {
 .settingsUpdateBadge.isAvailable {
   color: #34d399;
 }
+
+
+/* ==========================================================================
+ * Luma Liquid Glass Integration (Desktop + Mobile, toggleable in Settings)
+ * ========================================================================== */
+
+/* CRITICAL: Avoid Chromium Backdrop Root trapping on `.pillDockRow` when visible */
+.pillNavWrap.isLiquidGlass .pillDockRow.isLiquidGlass {
+  width: min(368px, calc(100vw - 24px));
+  transform: none;
+  will-change: auto;
+}
+
+@media (min-width: 768px) {
+  .pillNavWrap.isLiquidGlass .pillDockRow.isLiquidGlass {
+    width: min(392px, calc(100vw - 24px));
+  }
+}
+
+.pillNavWrap.isLiquidGlass.isHidden .pillDockRow.isLiquidGlass {
+  transform: translate3d(0, calc(120px + var(--safe-bottom)), 0);
+}
+
+.lumaLiquidTabs {
+  width: 100%;
+  gap: 10px;
+}
+
+.lumaLiquidTabs .lgc-tabs-bar-shell {
+  height: 62px;
+}
+
+.lumaLiquidTabs .lgc-tabs-lens-surface {
+  height: 54px;
+}
+
+.lumaLiquidTabs .lgc-tabs-icon-wrap {
+  width: 22px;
+  height: 22px;
+}
+
+.lumaLiquidTabs .lgc-tabs-icon-wrap > svg {
+  width: 21px;
+  height: 21px;
+}
+
+.lumaLiquidTabs .lgc-tabs-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.lumaLiquidTabs .lgc-tabs-wrapper .lgc-btn-host.lgc-tabs-fab-host,
+.lumaLiquidTabs .lgc-btn-host.lgc-tabs-fab-host {
+  width: 62px;
+  height: 62px;
+}
+
+.lumaLiquidTabs.isSearchActive .lgc-tabs-underlay-bubble {
+  opacity: 0 !important;
+}
+
+.lumaLiquidTabs.isSearchActive .lgc-tabs-item[data-active="true"] {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* TopHeader floating circular Liquid Glass buttons */
+.lumaHeaderGlassBtn.lgc-btn-host--circle {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.lumaHeaderGlassBtn .lgc-btn-content {
+  padding: 0;
+}
+
+/* Hero Banner varied Liquid Glass CTA row */
+.heroActions.isLiquidGlass {
+  gap: 10px;
+  align-items: center;
+}
+
+.lumaHeroPlayBtn {
+  flex: 1 1 0;
+  max-width: 174px;
+  height: 46px;
+}
+
+@media (min-width: 540px) {
+  .lumaHeroPlayBtn {
+    flex: 0 0 auto;
+    min-width: 158px;
+    max-width: none;
+  }
+
+  .lumaHeroDetailBtn {
+    flex: 0 0 auto;
+  }
+}
+
+.lumaHeroPlayBtn .lgc-btn-surface,
+.lumaHeroDetailBtn .lgc-btn-surface,
+.lumaHeroSaveBtn .lgc-btn-surface {
+  height: 46px;
+}
+
+.lumaHeroPlayBtn .lgc-btn-content {
+  font-size: 14.5px;
+  font-weight: 700;
+  gap: 7px;
+  padding: 0 18px;
+}
+
+.lumaHeroDetailBtn {
+  height: 46px;
+}
+
+.lumaHeroDetailBtn .lgc-btn-content {
+  font-size: 14px;
+  font-weight: 600;
+  gap: 6px;
+  padding: 0 16px;
+}
+
+.lumaHeroSaveBtn.lgc-btn-host--circle {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+}
+
+/* TitleDetailPage & Settings top bar circular glass buttons */
+.lumaDetailBarGlassBtn.lgc-btn-host--circle {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
+.lumaDetailBarGlassBtn .lgc-btn-content {
+  padding: 0;
+}
+
+/* TitleDetailPage live preview HUD */
+.lumaPreviewGlassBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.lumaPreviewMuteGlassBtn.lgc-btn-host--circle {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.lumaPreviewMuteGlassBtn .lgc-btn-content {
+  padding: 0;
+}
+
+/* TitleDetailPage primary row & action grid */
+.detailPrimaryRow.isLiquidGlass {
+  gap: 10px;
+}
+
+.lumaDetailPlayBtn {
+  flex: 1 1 auto;
+  height: 50px;
+}
+
+.lumaDetailPlayBtn .lgc-btn-surface {
+  height: 50px;
+}
+
+.lumaDetailPlayBtn .lgc-btn-content {
+  font-size: 15px;
+  font-weight: 700;
+  gap: 8px;
+}
+
+.lumaDetailPartyBtn {
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+}
+
+.lumaDetailPartyBtn .lgc-btn-surface {
+  width: 50px;
+  height: 50px;
+}
+
+.lumaDetailPartyBtn .lgc-btn-content {
+  padding: 0;
+}
+
+.detailActionGrid.isLiquidGlass {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lumaDetailActionGlassTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 68px;
+  padding: 11px 8px;
+  border: none;
+  color: rgba(245, 246, 250, 0.92);
+  cursor: pointer;
+  width: 100%;
+  font-family: inherit;
+}
+
+.lumaDetailActionGlassTile.isDisabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.lumaDetailActionGlassTile.isSaved,
+.lumaDetailActionGlassTile.isFavorite,
+.lumaDetailActionGlassTile.isTrailerActive {
+  color: #ffffff;
+}
+
+/* PeekModal Haptic Touch Liquid Glass menu */
+.peekMenuPanel.isLiquidGlass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 0;
+  overflow: visible;
+}
+
+.lumaPeekGlassSurface {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.lumaPeekPrimaryWrap {
+  padding: 4px 4px 8px;
+}
+
+.lumaPeekGlassSurface .peekMenuBtn {
+  border-radius: 14px;
+}
+
+/* WatchPartyModal & UpdateModal Liquid Glass dialogs (exact Kyant0 LiquidDialog sibling scrim — NO backdrop-filter on overlay ancestor!) */
+.partyModalOverlay.isLiquidGlass {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.lumaDialogScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(18, 18, 18, 0.56);
+}
+
+.lumaClassicScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(var(--bg-rgb), 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.partyModalOverlay > .partyModalCard,
+.partyModalOverlay > .updateModalCard {
+  position: relative;
+  z-index: 1;
+}
+
+.partyModalCard.isLiquidGlass,
+.updateModalCard.isLiquidGlass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 0;
+  overflow: visible;
+  transform: none;
+  will-change: auto;
+}
+
+.lumaModalGlassSurface {
+  width: 100%;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+.updateModalCard.isLiquidGlass .lumaModalGlassSurface {
+  align-items: center;
+  text-align: center;
+  padding: 24px 20px 20px;
+  gap: 8px;
+}
+
+.lumaModalCloseGlassBtn.lgc-btn-host--circle {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.lumaModalCloseGlassBtn .lgc-btn-content {
+  padding: 0;
+}
+
+.lumaPartySubmitGlassBtn {
+  height: 48px;
+  margin-top: 2px;
+}
+
+.lumaPartySubmitGlassBtn .lgc-btn-surface {
+  height: 48px;
+}
+
+.lumaPartySubmitGlassBtn .lgc-btn-content {
+  font-size: 14.5px;
+  font-weight: 700;
+  gap: 8px;
+}
+
+/* SearchView capsule Liquid Glass input */
+.searchBarBox.lumaSearchBarGlass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+}
+
+/* SettingsView LiquidToggle sizing alignment */
+.lumaLiquidToggle {
+  flex-shrink: 0;
+}
+
+/* Floating Toast in Liquid Glass */
+.settingsToast.isLiquidGlass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 0;
+}
+
+.lumaToastGlass {
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+/* Preserve exact Lucide icon pixel sizes (fixes .lgc-btn-icon > svg 1.15em shrinking 23px chevrons!) */
+.lumaDetailBarGlassBtn .lgc-btn-icon > svg,
+.lumaHeaderGlassBtn .lgc-btn-icon > svg,
+.lumaPlayerBackGlassBtn .lgc-btn-icon > svg,
+.lumaPlayerPartyGlassBtn .lgc-btn-icon > svg,
+.lumaPlayerNextGlassBtn .lgc-btn-icon > svg,
+.lumaHeroPlayBtn .lgc-btn-icon > svg,
+.lumaHeroDetailBtn .lgc-btn-icon > svg,
+.lumaHeroSaveBtn .lgc-btn-icon > svg,
+.lumaDetailPlayBtn .lgc-btn-icon > svg,
+.lumaDetailPartyBtn .lgc-btn-icon > svg,
+.lumaPreviewMuteGlassBtn .lgc-btn-icon > svg,
+.lumaModalCloseGlassBtn .lgc-btn-icon > svg {
+  width: auto;
+  height: auto;
+}
+
+/* Video Player floating Liquid Glass pills */
+.lumaPlayerBackGlassBtn.lgc-btn-host--circle {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.lumaPlayerBackGlassBtn .lgc-btn-content,
+.lumaPlayerPartyGlassBtn .lgc-btn-content {
+  padding: 0;
+}
+
+.lumaPlayerPartyGlassBtn.lgc-btn-host--circle {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.lumaPlayerNextGlassBtn {
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.lumaPlayerNextGlassBtn .lgc-btn-surface {
+  height: 36px;
+}
+
+.lumaPlayerNextGlassBtn .lgc-btn-content {
+  padding: 0 13px;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* Sonora-style Dedicated LiquidGlass Settings Section */
+.settingsGlassHubBanner {
+  margin-top: 10px;
+}
+
+.glassPreviewStage {
+  position: relative;
+  width: 100%;
+  min-height: 174px;
+  border-radius: 24px;
+  padding: 14px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(62% 70% at 74% 30%, rgba(255, 255, 255, 0.28) 0%, rgba(167, 139, 250, 0.2) 48%, transparent 100%),
+    linear-gradient(135deg, #fa2e49 0%, #ff7a45 34%, #2ed3c6 68%, #181a24 100%);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.42);
+}
+
+.glassPreviewStripes {
+  position: absolute;
+  inset: 12px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.glassPreviewStripe {
+  display: block;
+  height: 5px;
+  border-radius: 0 999px 999px 0;
+}
+
+.glassPreviewStripe.light {
+  width: 94%;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.glassPreviewStripe.dark {
+  width: 72%;
+  background: rgba(0, 0, 0, 0.48);
+}
+
+.glassPreviewTopPills {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.glassPreviewNavWrap {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+}
+
+.lumaGlassPreviewTabs .lgc-tabs-bar-shell {
+  height: 58px;
+}
+
+.lumaGlassPreviewTabs .lgc-tabs-lens-surface {
+  height: 50px;
+}
+
+.glassSliderBlock {
+  padding-top: 12px;
+  padding-bottom: 14px;
+}
+
+.glassSliderBlock .lgc-slider-root {
+  width: 100%;
+}
+
+.glassSliderBlock .lgc-slider-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.glassSliderBlock .lgc-slider-value {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.isGlassDimmed {
+  opacity: 0.46;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+/* Desktop pointer hover & cursor polish for Liquid Glass controls */
+@media (hover: hover) and (pointer: fine) {
+  .lumaLiquidTabs .lgc-tabs-item:not([data-active="true"]):hover {
+    color: rgba(255, 255, 255, 0.92);
+  }
+
+  .lumaDetailActionGlassTile:not(.isDisabled):hover {
+    color: #ffffff;
+  }
+}

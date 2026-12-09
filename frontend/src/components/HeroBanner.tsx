@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Info, Plus } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { LiquidButton } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import type { MediaItem } from '../types';
 
 interface HeroBannerProps {
@@ -58,6 +60,7 @@ export const HeroBanner = React.memo(function HeroBanner({
   onOpenDetail,
   onToggleSave,
 }: HeroBannerProps) {
+  const lg = useMobileLiquidGlass();
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [hoverPaused, setHoverPaused] = useState(false);
@@ -258,43 +261,146 @@ export const HeroBanner = React.memo(function HeroBanner({
           </AnimatePresence>
         </div>
 
-        <div className="heroActions">
-          <button
-            type="button"
-            className="btnPrimaryWhite heroPrimaryBtn tapScaleBtn"
-            onClick={() => onPlay(current)}
-          >
-            <PlaySolidIcon size={19} />
-            <span>Riproduci</span>
-          </button>
-          <button
-            type="button"
-            className="btnGlass heroDetailBtn tapScaleBtn"
-            onClick={() => onOpenDetail(current)}
-          >
-            <Info size={18} />
-            <span>Dettagli</span>
-          </button>
-          <button
-            type="button"
-            className={`btnGlass btnGlassIcon tapScaleBtn${saved ? ' isSaved' : ''}`}
-            aria-label={saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}
-            title={saved ? 'Nella tua lista' : 'Aggiungi alla lista'}
-            onClick={() => onToggleSave(current)}
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={saved ? 'saved' : 'unsaved'}
-                initial={{ scale: 0.55, opacity: 0, rotate: -20 }}
-                animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                exit={{ scale: 0.55, opacity: 0, rotate: 20 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                style={{ display: 'inline-flex' }}
+        <div className={`heroActions${lg.enabled ? ' isLiquidGlass' : ''}`}>
+          {lg.enabled ? (
+            <>
+              <LiquidButton
+                variant="tinted"
+                tint={lg.primaryTint}
+                theme="dark"
+                shape="capsule"
+                size="md"
+                blur={0}
+                refractionHeight={0}
+                refractionAmount={0}
+                vibrancy={false}
+                highlight={{
+                  style: 'default',
+                  width: 0.65,
+                  blurRadius: 0.25,
+                  alpha: 0.44,
+                  angle: 45,
+                  falloff: 1.1,
+                }}
+                disableSvgFilter
+                className="lumaHeroPlayBtn"
+                style={{ color: lg.primaryTintText }}
+                onClick={() => onPlay(current)}
+                icon={<PlaySolidIcon size={18} />}
               >
-                {saved ? <Check size={19} /> : <Plus size={19} />}
-              </motion.span>
-            </AnimatePresence>
-          </button>
+                <span>Riproduci</span>
+              </LiquidButton>
+
+              <LiquidButton
+                variant="regular"
+                theme="dark"
+                shape="capsule"
+                size="md"
+                blur={0}
+                refractionHeight={0}
+                refractionAmount={0}
+                vibrancy={false}
+                surfaceColor={`rgba(255, 255, 255, ${Math.max(0.11, lg.surfaceOpacity * 0.95).toFixed(3)})`}
+                highlight={{
+                  style: 'default',
+                  width: 0.65,
+                  blurRadius: 0.25,
+                  alpha: 0.36,
+                  angle: 45,
+                  falloff: 1.15,
+                }}
+                disableSvgFilter
+                className="lumaHeroDetailBtn"
+                onClick={() => onOpenDetail(current)}
+                icon={<Info size={17} />}
+              >
+                <span>Dettagli</span>
+              </LiquidButton>
+
+              <LiquidButton
+                variant={saved ? 'tinted' : 'regular'}
+                tint={saved ? lg.savedTint : undefined}
+                theme="dark"
+                shape="circle"
+                size="md"
+                blur={0}
+                refractionHeight={0}
+                refractionAmount={0}
+                vibrancy={false}
+                surfaceColor={
+                  saved
+                    ? undefined
+                    : `rgba(255, 255, 255, ${Math.max(0.11, lg.surfaceOpacity * 0.95).toFixed(3)})`
+                }
+                highlight={{
+                  style: 'default',
+                  width: 0.65,
+                  blurRadius: 0.25,
+                  alpha: saved ? 0.42 : 0.36,
+                  angle: 45,
+                  falloff: 1.15,
+                }}
+                disableSvgFilter
+                className={`lumaHeroSaveBtn${saved ? ' isSaved' : ''}`}
+                aria-label={saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}
+                title={saved ? 'Nella tua lista' : 'Aggiungi alla lista'}
+                onClick={() => onToggleSave(current)}
+                icon={
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={saved ? 'saved' : 'unsaved'}
+                      initial={{ scale: 0.55, opacity: 0, rotate: -20 }}
+                      animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                      exit={{ scale: 0.55, opacity: 0, rotate: 20 }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      style={{ display: 'inline-flex' }}
+                    >
+                      {saved ? <Check size={19} /> : <Plus size={19} />}
+                    </motion.span>
+                  </AnimatePresence>
+                }
+              />
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btnPrimaryWhite heroPrimaryBtn tapScaleBtn"
+                onClick={() => onPlay(current)}
+              >
+                <PlaySolidIcon size={19} />
+                <span>Riproduci</span>
+              </button>
+              <button
+                type="button"
+                className="btnGlass heroDetailBtn tapScaleBtn"
+                onClick={() => onOpenDetail(current)}
+              >
+                <Info size={18} />
+                <span>Dettagli</span>
+              </button>
+              <button
+                type="button"
+                className={`btnGlass btnGlassIcon tapScaleBtn${saved ? ' isSaved' : ''}`}
+                aria-label={saved ? 'Rimuovi dalla lista' : 'Aggiungi alla lista'}
+                title={saved ? 'Nella tua lista' : 'Aggiungi alla lista'}
+                onClick={() => onToggleSave(current)}
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={saved ? 'saved' : 'unsaved'}
+                    initial={{ scale: 0.55, opacity: 0, rotate: -20 }}
+                    animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                    exit={{ scale: 0.55, opacity: 0, rotate: 20 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ display: 'inline-flex' }}
+                  >
+                    {saved ? <Check size={19} /> : <Plus size={19} />}
+                  </motion.span>
+                </AnimatePresence>
+              </button>
+            </>
+          )}
         </div>
 
         {items.length > 1 && (

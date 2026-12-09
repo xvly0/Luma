@@ -18,6 +18,8 @@ import {
 import { fetchPreviewStream, fetchSeasonEpisodes, fetchTitleDetail } from '../api';
 import { isEpisodeCompleted } from '../storage';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import { makeLongPressProps } from '../utils/longPress';
 import type {
   EpisodeItem,
@@ -80,6 +82,7 @@ export function TitleDetailPage({
   onLongPressRelated,
   onSelectGenre,
 }: TitleDetailPageProps) {
+  const lg = useMobileLiquidGlass();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const tabsBarRef = useRef<HTMLDivElement>(null);
   const plotTextRef = useRef<HTMLParagraphElement>(null);
@@ -680,14 +683,32 @@ export function TitleDetailPage({
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
       />
       <header className={`detailTopBar${scrolledBar ? ' scrolled' : ''}`}>
-        <button
-          type="button"
-          className="detailBarBtn tapScaleBtn"
-          onClick={onBack}
-          aria-label={canGoBackToPrev ? 'Torna al titolo precedente' : 'Indietro'}
-        >
-          <ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />
-        </button>
+        {lg.enabled ? (
+          <LiquidButton
+            shape="circle"
+            size="sm"
+            variant={scrolledBar ? 'regular' : 'clear'}
+            theme="dark"
+            blur={scrolledBar ? lg.blur : Math.min(2, lg.blur)}
+            refractionHeight={10}
+            refractionAmount={Math.min(22, lg.refraction)}
+            surfaceColor={lg.controlSurface}
+            chromaticAberration={lg.chromatic ? 0.45 : 0}
+            className="lumaDetailBarGlassBtn"
+            onClick={onBack}
+            aria-label={canGoBackToPrev ? 'Torna al titolo precedente' : 'Indietro'}
+            icon={<ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />}
+          />
+        ) : (
+          <button
+            type="button"
+            className="detailBarBtn tapScaleBtn"
+            onClick={onBack}
+            aria-label={canGoBackToPrev ? 'Torna al titolo precedente' : 'Indietro'}
+          >
+            <ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />
+          </button>
+        )}
 
         <motion.span
           className="detailBarTitle"
@@ -698,32 +719,74 @@ export function TitleDetailPage({
           {shown.name}
         </motion.span>
 
-        <motion.button
-          type="button"
-          className={`detailBarBtn tapScaleBtn${saved ? ' saved' : ''}`}
-          onClick={() => onToggleSave(item)}
-          aria-label={saved ? 'Rimuovi dalla tua lista' : 'Aggiungi alla tua lista'}
-          initial={false}
-          animate={{
-            opacity: scrolledBar ? 1 : 0,
-            scale: scrolledBar ? 1 : 0.88,
-          }}
-          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-          style={{ pointerEvents: scrolledBar ? 'auto' : 'none' }}
-        >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={saved ? 'saved' : 'unsaved'}
-              initial={{ scale: 0.5, opacity: 0, rotate: -25 }}
-              animate={{ scale: 1, opacity: 1, rotate: 0 }}
-              exit={{ scale: 0.5, opacity: 0, rotate: 25 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              style={{ display: 'inline-flex' }}
-            >
-              {saved ? <Check size={19} /> : <Plus size={19} />}
-            </motion.span>
-          </AnimatePresence>
-        </motion.button>
+        {lg.enabled ? (
+          <motion.div
+            initial={false}
+            animate={{
+              opacity: scrolledBar ? 1 : 0,
+              scale: scrolledBar ? 1 : 0.88,
+            }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            style={{ pointerEvents: scrolledBar ? 'auto' : 'none', flexShrink: 0 }}
+          >
+            <LiquidButton
+              shape="circle"
+              size="sm"
+              variant={saved ? 'tinted' : 'regular'}
+              tint={saved ? lg.savedTint : undefined}
+              theme="dark"
+              blur={saved ? Math.max(1.5, lg.blur * 0.6) : lg.blur}
+              refractionHeight={10}
+              refractionAmount={Math.min(22, lg.refraction)}
+              surfaceColor={saved ? undefined : lg.controlSurface}
+              chromaticAberration={lg.chromatic ? 0.45 : 0}
+              className="lumaDetailBarGlassBtn"
+              onClick={() => onToggleSave(item)}
+              aria-label={saved ? 'Rimuovi dalla tua lista' : 'Aggiungi alla tua lista'}
+              icon={
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={saved ? 'saved' : 'unsaved'}
+                    initial={{ scale: 0.5, opacity: 0, rotate: -25 }}
+                    animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                    exit={{ scale: 0.5, opacity: 0, rotate: 25 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ display: 'inline-flex' }}
+                  >
+                    {saved ? <Check size={19} /> : <Plus size={19} />}
+                  </motion.span>
+                </AnimatePresence>
+              }
+            />
+          </motion.div>
+        ) : (
+          <motion.button
+            type="button"
+            className={`detailBarBtn tapScaleBtn${saved ? ' saved' : ''}`}
+            onClick={() => onToggleSave(item)}
+            aria-label={saved ? 'Rimuovi dalla tua lista' : 'Aggiungi alla tua lista'}
+            initial={false}
+            animate={{
+              opacity: scrolledBar ? 1 : 0,
+              scale: scrolledBar ? 1 : 0.88,
+            }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            style={{ pointerEvents: scrolledBar ? 'auto' : 'none' }}
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={saved ? 'saved' : 'unsaved'}
+                initial={{ scale: 0.5, opacity: 0, rotate: -25 }}
+                animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                exit={{ scale: 0.5, opacity: 0, rotate: 25 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                style={{ display: 'inline-flex' }}
+              >
+                {saved ? <Check size={19} /> : <Plus size={19} />}
+              </motion.span>
+            </AnimatePresence>
+          </motion.button>
+        )}
       </header>
 
       <div
@@ -795,17 +858,51 @@ export function TitleDetailPage({
                     exit={{ opacity: 0, y: 4 }}
                     transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
                   >
-                    <span className="detailPreviewBadge">Anteprima</span>
+                    {lg.enabled ? (
+                      <>
+                        <LiquidGlassSurface
+                          variant="clear"
+                          theme="dark"
+                          shape="capsule"
+                          blur={1}
+                          refractionHeight={8}
+                          refractionAmount={14}
+                          className="lumaPreviewGlassBadge"
+                        >
+                          Anteprima
+                        </LiquidGlassSurface>
 
-                    <button
-                      type="button"
-                      className={`detailPreviewMuteBtn tapScaleBtn${!previewMuted ? ' unmuted' : ''}`}
-                      aria-label={previewMuted ? 'Attiva audio anteprima' : 'Disattiva audio anteprima'}
-                      title={previewMuted ? 'Attiva audio' : 'Disattiva audio'}
-                      onClick={() => setPreviewMuted((m) => !m)}
-                    >
-                      {previewMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-                    </button>
+                        <LiquidButton
+                          shape="circle"
+                          size="sm"
+                          variant={!previewMuted ? 'tinted' : 'clear'}
+                          tint={!previewMuted ? lg.amberTint : undefined}
+                          theme="dark"
+                          blur={1.5}
+                          refractionHeight={8}
+                          refractionAmount={14}
+                          className="lumaPreviewMuteGlassBtn"
+                          aria-label={previewMuted ? 'Attiva audio anteprima' : 'Disattiva audio anteprima'}
+                          title={previewMuted ? 'Attiva audio' : 'Disattiva audio'}
+                          onClick={() => setPreviewMuted((m) => !m)}
+                          icon={previewMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <span className="detailPreviewBadge">Anteprima</span>
+
+                        <button
+                          type="button"
+                          className={`detailPreviewMuteBtn tapScaleBtn${!previewMuted ? ' unmuted' : ''}`}
+                          aria-label={previewMuted ? 'Attiva audio anteprima' : 'Disattiva audio anteprima'}
+                          title={previewMuted ? 'Attiva audio' : 'Disattiva audio'}
+                          onClick={() => setPreviewMuted((m) => !m)}
+                        >
+                          {previewMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+                        </button>
+                      </>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -881,127 +978,356 @@ export function TitleDetailPage({
               </div>
 
               <div className="detailCtaGroup">
-                <div className="detailPrimaryRow">
-                  <button
-                    type="button"
-                    className="btnPrimaryWhite detailMainPlayBtn tapScaleBtn"
-                    onClick={handlePlayPrimary}
-                    disabled={shown.type === 'tv' && loading && episodes.length === 0}
-                  >
-                    <PlaySolidIcon size={21} />
-                    <span>{primaryBtnText}</span>
-                  </button>
+                <div className={`detailPrimaryRow${lg.enabled ? ' isLiquidGlass' : ''}`}>
+                  {lg.enabled ? (
+                    <>
+                      <LiquidButton
+                        variant="tinted"
+                        tint={lg.primaryTint}
+                        theme="dark"
+                        shape="rounded-rect"
+                        cornerRadius={20}
+                        size="lg"
+                        blur={0}
+                        refractionHeight={0}
+                        refractionAmount={0}
+                        vibrancy={false}
+                        highlight={{ style: 'default', width: 0.6, blurRadius: 0.25, alpha: 0.34, angle: 45, falloff: 1.2 }}
+                        disableSvgFilter
+                        className="lumaDetailPlayBtn"
+                        style={{ color: lg.primaryTintText }}
+                        onClick={handlePlayPrimary}
+                        disabled={shown.type === 'tv' && loading && episodes.length === 0}
+                        icon={<PlaySolidIcon size={20} />}
+                      >
+                        <span>{primaryBtnText}</span>
+                      </LiquidButton>
 
-                  {onOpenWatchParty && (
-                    <button
-                      type="button"
-                      className="detailPartyBtn tapScaleBtn"
-                      onClick={handleOpenWatchPartyClick}
-                      disabled={shown.type === 'tv' && loading && episodes.length === 0}
-                      aria-label="Avvia o unisciti a un Watch Party"
-                      title="Watch Party"
-                    >
-                      <Users size={21} strokeWidth={2.05} />
-                    </button>
+                      {onOpenWatchParty && (
+                        <LiquidButton
+                          variant="regular"
+                          theme="dark"
+                          shape="rounded-rect"
+                          cornerRadius={20}
+                          size="lg"
+                          blur={0}
+                          refractionHeight={0}
+                          refractionAmount={0}
+                          vibrancy={false}
+                          surfaceColor={`rgba(255, 255, 255, ${Math.max(0.08, lg.surfaceOpacity * 0.85).toFixed(3)})`}
+                          highlight={{ style: 'default', width: 0.6, blurRadius: 0.25, alpha: 0.28, angle: 45, falloff: 1.2 }}
+                          disableSvgFilter
+                          className="lumaDetailPartyBtn"
+                          onClick={handleOpenWatchPartyClick}
+                          disabled={shown.type === 'tv' && loading && episodes.length === 0}
+                          aria-label="Avvia o unisciti a un Watch Party"
+                          title="Watch Party"
+                          icon={<Users size={21} strokeWidth={2.05} />}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btnPrimaryWhite detailMainPlayBtn tapScaleBtn"
+                        onClick={handlePlayPrimary}
+                        disabled={shown.type === 'tv' && loading && episodes.length === 0}
+                      >
+                        <PlaySolidIcon size={21} />
+                        <span>{primaryBtnText}</span>
+                      </button>
+
+                      {onOpenWatchParty && (
+                        <button
+                          type="button"
+                          className="detailPartyBtn tapScaleBtn"
+                          onClick={handleOpenWatchPartyClick}
+                          disabled={shown.type === 'tv' && loading && episodes.length === 0}
+                          aria-label="Avvia o unisciti a un Watch Party"
+                          title="Watch Party"
+                        >
+                          <Users size={21} strokeWidth={2.05} />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 
                 {resumeCaption && <p className="detailResumeCaption">{resumeCaption}</p>}
 
-                <div className="detailActionGrid">
-                  <button
-                    type="button"
-                    className={`detailActionTile tapScaleBtn${saved ? ' isSaved' : ''}`}
-                    onClick={() => onToggleSave(item)}
-                  >
-                    <span className="detailActionTileIcon">
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.span
-                          key={saved ? 'in-list' : 'add-list'}
-                          initial={{ scale: 0.72, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.72, opacity: 0 }}
-                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                          style={{ display: 'inline-flex' }}
-                        >
-                          {saved ? <Check size={22} strokeWidth={2.3} /> : <Plus size={22} strokeWidth={2.1} />}
-                        </motion.span>
-                      </AnimatePresence>
-                    </span>
-                    <span className="detailActionTileLabel">{saved ? 'In lista' : 'La mia lista'}</span>
-                  </button>
+                <div className={`detailActionGrid${lg.enabled ? ' isLiquidGlass' : ''}`}>
+                  {lg.enabled ? (
+                    <>
+                      <LiquidGlassSurface
+                        as="button"
+                        variant={saved ? 'tinted' : 'regular'}
+                        tint={saved ? lg.savedTint : undefined}
+                        theme="dark"
+                        shape="rounded-rect"
+                        cornerRadius={22}
+                        blur={0}
+                        refractionHeight={0}
+                        refractionAmount={0}
+                        vibrancy={false}
+                        surfaceColor={
+                          saved
+                            ? 'rgba(255, 255, 255, 0.06)'
+                            : `rgba(255, 255, 255, ${Math.max(0.065, lg.surfaceOpacity * 0.72).toFixed(3)})`
+                        }
+                        highlight={{
+                          style: 'default',
+                          width: 0.6,
+                          blurRadius: 0.25,
+                          alpha: saved ? 0.34 : 0.24,
+                          angle: 45,
+                          falloff: 1.25,
+                        }}
+                        disableSvgFilter
+                        interactive
+                        interactiveHighlight
+                        className={`lumaDetailActionGlassTile${saved ? ' isSaved' : ''}`}
+                        onClick={() => onToggleSave(item)}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={saved ? 'in-list' : 'add-list'}
+                              initial={{ scale: 0.72, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.72, opacity: 0 }}
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              {saved ? <Check size={22} strokeWidth={2.3} /> : <Plus size={22} strokeWidth={2.1} />}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">{saved ? 'In lista' : 'La mia lista'}</span>
+                      </LiquidGlassSurface>
 
-                  <button
-                    type="button"
-                    className={`detailActionTile tapScaleBtn${
-                      previewPlaying ? ' isTrailerActive' : ''
-                    }`}
-                    disabled={!loading && !detail?.hasPreview}
-                    aria-pressed={previewPlaying}
-                    onClick={handleToggleTrailer}
-                  >
-                    <span className="detailActionTileIcon">
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.span
-                          key={
-                            previewManualLoading && !previewReady
-                              ? 'tr-loading'
-                              : previewPlaying
-                                ? 'tr-playing'
-                                : 'tr-idle'
-                          }
-                          initial={{ scale: 0.72, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.72, opacity: 0 }}
-                          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                          style={{ display: 'inline-flex' }}
-                        >
-                          {previewManualLoading && !previewReady ? (
-                            <>
-                              <Loader2 size={20} className="spinSlow trailerSpinnerTouch" />
-                              <span
-                                className="trailerRingSpinner trailerSpinnerDesktop"
-                                aria-hidden="true"
+                      <LiquidGlassSurface
+                        as="button"
+                        variant={previewPlaying ? 'tinted' : 'regular'}
+                        tint={previewPlaying ? lg.amberTint : undefined}
+                        theme="dark"
+                        shape="rounded-rect"
+                        cornerRadius={22}
+                        blur={0}
+                        refractionHeight={0}
+                        refractionAmount={0}
+                        vibrancy={false}
+                        surfaceColor={
+                          previewPlaying
+                            ? 'rgba(255, 255, 255, 0.06)'
+                            : `rgba(255, 255, 255, ${Math.max(0.065, lg.surfaceOpacity * 0.72).toFixed(3)})`
+                        }
+                        highlight={{
+                          style: 'default',
+                          width: 0.6,
+                          blurRadius: 0.25,
+                          alpha: previewPlaying ? 0.34 : 0.24,
+                          angle: 45,
+                          falloff: 1.25,
+                        }}
+                        disableSvgFilter
+                        interactive={!(!loading && !detail?.hasPreview)}
+                        interactiveHighlight={!(!loading && !detail?.hasPreview)}
+                        className={`lumaDetailActionGlassTile${previewPlaying ? ' isTrailerActive' : ''}${
+                          !loading && !detail?.hasPreview ? ' isDisabled' : ''
+                        }`}
+                        aria-disabled={!loading && !detail?.hasPreview}
+                        aria-pressed={previewPlaying}
+                        onClick={() => {
+                          if (!loading && !detail?.hasPreview) return;
+                          handleToggleTrailer();
+                        }}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={
+                                previewManualLoading && !previewReady
+                                  ? 'tr-loading'
+                                  : previewPlaying
+                                    ? 'tr-playing'
+                                    : 'tr-idle'
+                              }
+                              initial={{ scale: 0.72, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.72, opacity: 0 }}
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              {previewManualLoading && !previewReady ? (
+                                <>
+                                  <Loader2 size={20} className="spinSlow trailerSpinnerTouch" />
+                                  <span
+                                    className="trailerRingSpinner trailerSpinnerDesktop"
+                                    aria-hidden="true"
+                                  />
+                                </>
+                              ) : previewPlaying ? (
+                                <Pause size={19} fill="currentColor" strokeWidth={1.8} />
+                              ) : (
+                                <PlaySolidIcon size={20} />
+                              )}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">Trailer</span>
+                      </LiquidGlassSurface>
+
+                      <LiquidGlassSurface
+                        as="button"
+                        variant={favorite ? 'tinted' : 'regular'}
+                        tint={favorite ? lg.favoriteTint : undefined}
+                        theme="dark"
+                        shape="rounded-rect"
+                        cornerRadius={22}
+                        blur={0}
+                        refractionHeight={0}
+                        refractionAmount={0}
+                        vibrancy={false}
+                        surfaceColor={
+                          favorite
+                            ? 'rgba(255, 255, 255, 0.06)'
+                            : `rgba(255, 255, 255, ${Math.max(0.065, lg.surfaceOpacity * 0.72).toFixed(3)})`
+                        }
+                        highlight={{
+                          style: 'default',
+                          width: 0.6,
+                          blurRadius: 0.25,
+                          alpha: favorite ? 0.34 : 0.24,
+                          angle: 45,
+                          falloff: 1.25,
+                        }}
+                        disableSvgFilter
+                        interactive
+                        interactiveHighlight
+                        className={`lumaDetailActionGlassTile${favorite ? ' isFavorite' : ''}`}
+                        aria-label={favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                        aria-pressed={favorite}
+                        onClick={handleToggleFavoriteClick}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={favorite ? 'fav' : 'unfav'}
+                              initial={{ scale: 0.62, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.62, opacity: 0 }}
+                              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              <Heart
+                                size={21}
+                                strokeWidth={2.1}
+                                fill={favorite ? 'currentColor' : 'none'}
                               />
-                            </>
-                          ) : previewPlaying ? (
-                            <Pause size={19} fill="currentColor" strokeWidth={1.8} />
-                          ) : (
-                            <PlaySolidIcon size={20} />
-                          )}
-                        </motion.span>
-                      </AnimatePresence>
-                    </span>
-                    <span className="detailActionTileLabel">Trailer</span>
-                  </button>
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">{favorite ? 'Preferito' : 'Preferiti'}</span>
+                      </LiquidGlassSurface>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={`detailActionTile tapScaleBtn${saved ? ' isSaved' : ''}`}
+                        onClick={() => onToggleSave(item)}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={saved ? 'in-list' : 'add-list'}
+                              initial={{ scale: 0.72, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.72, opacity: 0 }}
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              {saved ? <Check size={22} strokeWidth={2.3} /> : <Plus size={22} strokeWidth={2.1} />}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">{saved ? 'In lista' : 'La mia lista'}</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    className={`detailActionTile tapScaleBtn${favorite ? ' isFavorite' : ''}`}
-                    aria-label={favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
-                    aria-pressed={favorite}
-                    onClick={handleToggleFavoriteClick}
-                  >
-                    <span className="detailActionTileIcon">
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.span
-                          key={favorite ? 'fav' : 'unfav'}
-                          initial={{ scale: 0.62, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.62, opacity: 0 }}
-                          transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                          style={{ display: 'inline-flex' }}
-                        >
-                          <Heart
-                            size={21}
-                            strokeWidth={2.1}
-                            fill={favorite ? 'currentColor' : 'none'}
-                          />
-                        </motion.span>
-                      </AnimatePresence>
-                    </span>
-                    <span className="detailActionTileLabel">{favorite ? 'Preferito' : 'Preferiti'}</span>
-                  </button>
+                      <button
+                        type="button"
+                        className={`detailActionTile tapScaleBtn${
+                          previewPlaying ? ' isTrailerActive' : ''
+                        }`}
+                        disabled={!loading && !detail?.hasPreview}
+                        aria-pressed={previewPlaying}
+                        onClick={handleToggleTrailer}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={
+                                previewManualLoading && !previewReady
+                                  ? 'tr-loading'
+                                  : previewPlaying
+                                    ? 'tr-playing'
+                                    : 'tr-idle'
+                              }
+                              initial={{ scale: 0.72, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.72, opacity: 0 }}
+                              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              {previewManualLoading && !previewReady ? (
+                                <>
+                                  <Loader2 size={20} className="spinSlow trailerSpinnerTouch" />
+                                  <span
+                                    className="trailerRingSpinner trailerSpinnerDesktop"
+                                    aria-hidden="true"
+                                  />
+                                </>
+                              ) : previewPlaying ? (
+                                <Pause size={19} fill="currentColor" strokeWidth={1.8} />
+                              ) : (
+                                <PlaySolidIcon size={20} />
+                              )}
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">Trailer</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`detailActionTile tapScaleBtn${favorite ? ' isFavorite' : ''}`}
+                        aria-label={favorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                        aria-pressed={favorite}
+                        onClick={handleToggleFavoriteClick}
+                      >
+                        <span className="detailActionTileIcon">
+                          <AnimatePresence mode="wait" initial={false}>
+                            <motion.span
+                              key={favorite ? 'fav' : 'unfav'}
+                              initial={{ scale: 0.62, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              exit={{ scale: 0.62, opacity: 0 }}
+                              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                              style={{ display: 'inline-flex' }}
+                            >
+                              <Heart
+                                size={21}
+                                strokeWidth={2.1}
+                                fill={favorite ? 'currentColor' : 'none'}
+                              />
+                            </motion.span>
+                          </AnimatePresence>
+                        </span>
+                        <span className="detailActionTileLabel">{favorite ? 'Preferito' : 'Preferiti'}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1591,13 +1917,27 @@ export function TitleDetailPage({
         {actionToast && (
           <motion.div
             key="detail-action-toast"
-            className="settingsToast"
+            className={`settingsToast${lg.enabled ? ' isLiquidGlass' : ''}`}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           >
-            {actionToast}
+            {lg.enabled ? (
+              <LiquidGlassSurface
+                variant="regular"
+                theme="dark"
+                shape="capsule"
+                blur={10}
+                refractionHeight={12}
+                refractionAmount={18}
+                className="lumaToastGlass"
+              >
+                {actionToast}
+              </LiquidGlassSurface>
+            ) : (
+              actionToast
+            )}
           </motion.div>
         )}
       </AnimatePresence>

@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   Download,
+  Droplets,
   Link2,
   Loader2,
   Lock,
@@ -32,6 +33,7 @@ import {
   type AccentId,
   type AppSettings,
   type FullscreenOrientationId,
+  type GlassProfileId,
   type StartTabId,
 } from '../settings';
 import { getRecentSearches } from '../storage';
@@ -44,8 +46,25 @@ import {
 } from '../utils/avatarCache';
 import { APP_VERSION } from '../version';
 import { AvatarPickerDrawer } from './AvatarPickerDrawer';
+import { ExploreCustomIcon, HomeCustomIcon, LibraryCustomIcon, NewsGridIcon } from './Icons';
+import {
+  LiquidBottomTabs,
+  LiquidButton,
+  LiquidGlassSurface,
+  LiquidSlider,
+  LiquidToggle,
+  type LiquidTabItem,
+} from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 
-export type SettingsSubRoute = null | 'profile' | 'appearance' | 'playback' | 'party' | 'data';
+export type SettingsSubRoute =
+  | null
+  | 'profile'
+  | 'appearance'
+  | 'glass'
+  | 'playback'
+  | 'party'
+  | 'data';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -94,13 +113,20 @@ const ORIENTATION_OPTIONS: Array<{ id: FullscreenOrientationId; label: string }>
 const ROUTE_TITLES: Record<Exclude<SettingsSubRoute, null>, string> = {
   profile: 'Profilo',
   appearance: 'Aspetto & Tema',
+  glass: 'LiquidGlass',
   playback: 'Riproduzione',
   party: 'Watch Party',
   data: 'Dati & Backup',
 };
 
+const GLASS_PROFILE_OPTIONS: Array<{ id: GlassProfileId; label: string }> = [
+  { id: 'light', label: 'Leggero' },
+  { id: 'balanced', label: 'Bilanciato' },
+  { id: 'vivid', label: 'Intenso' },
+];
+
 const SETTINGS_TILES: Array<{
-  id: Exclude<SettingsSubRoute, null | 'profile'>;
+  id: Exclude<SettingsSubRoute, null | 'profile' | 'glass'>;
   title: string;
   desc: string;
   color: string;
@@ -171,6 +197,7 @@ export function SettingsView({
   onClearSearches,
   onImportBackup,
 }: SettingsViewProps) {
+  const lg = useMobileLiquidGlass();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const prevUpdateStateRef = useRef<string | null>(null);
@@ -184,6 +211,7 @@ export function SettingsView({
   const [claimInput, setClaimInput] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [syncError, setSyncError] = useState('');
+  const [glassPreviewTab, setGlassPreviewTab] = useState('home');
   const [confirmAction, setConfirmAction] = useState<null | 'searches' | 'history' | 'unlink'>(null);
   const confirmTimerRef = useRef<number | null>(null);
   const lastPairedNonceRef = useRef(syncPairedNonce);
@@ -407,6 +435,14 @@ export function SettingsView({
     settings.reducedMotion !== DEFAULT_SETTINGS.reducedMotion ||
     settings.startTab !== DEFAULT_SETTINGS.startTab;
 
+  const isGlassModified =
+    settings.liquidGlassMobile !== DEFAULT_SETTINGS.liquidGlassMobile ||
+    settings.glassProfile !== DEFAULT_SETTINGS.glassProfile ||
+    settings.glassRefraction !== DEFAULT_SETTINGS.glassRefraction ||
+    settings.glassBlur !== DEFAULT_SETTINGS.glassBlur ||
+    settings.glassSurfaceOpacity !== DEFAULT_SETTINGS.glassSurfaceOpacity ||
+    settings.glassChromatic !== DEFAULT_SETTINGS.glassChromatic;
+
   const isPlaybackModified =
     settings.trailerPreview !== DEFAULT_SETTINGS.trailerPreview ||
     settings.autoNextEpisode !== DEFAULT_SETTINGS.autoNextEpisode ||
@@ -432,6 +468,46 @@ export function SettingsView({
       startTab: DEFAULT_SETTINGS.startTab,
     });
     showToast('Aspetto ripristinato');
+  };
+
+  const handleResetGlass = () => {
+    onUpdateSettings({
+      liquidGlassMobile: DEFAULT_SETTINGS.liquidGlassMobile,
+      glassProfile: DEFAULT_SETTINGS.glassProfile,
+      glassRefraction: DEFAULT_SETTINGS.glassRefraction,
+      glassBlur: DEFAULT_SETTINGS.glassBlur,
+      glassSurfaceOpacity: DEFAULT_SETTINGS.glassSurfaceOpacity,
+      glassChromatic: DEFAULT_SETTINGS.glassChromatic,
+    });
+    showToast('LiquidGlass ripristinato');
+  };
+
+  const handleSelectGlassProfile = (profile: GlassProfileId) => {
+    if (profile === 'light') {
+      onUpdateSettings({
+        glassProfile: 'light',
+        glassBlur: 0.5,
+        glassRefraction: 12,
+        glassSurfaceOpacity: 0.08,
+        glassChromatic: false,
+      });
+    } else if (profile === 'balanced') {
+      onUpdateSettings({
+        glassProfile: 'balanced',
+        glassBlur: 1.5,
+        glassRefraction: 24,
+        glassSurfaceOpacity: 0.12,
+        glassChromatic: true,
+      });
+    } else {
+      onUpdateSettings({
+        glassProfile: 'vivid',
+        glassBlur: 4,
+        glassRefraction: 36,
+        glassSurfaceOpacity: 0.16,
+        glassChromatic: true,
+      });
+    }
   };
 
   const handleResetPlayback = () => {
@@ -513,6 +589,10 @@ export function SettingsView({
     0,
     ORIENTATION_OPTIONS.findIndex((o) => o.id === settings.fullscreenOrientation)
   );
+  const glassProfileSegIdx = Math.max(
+    0,
+    GLASS_PROFILE_OPTIONS.findIndex((o) => o.id === settings.glassProfile)
+  );
   const displayName = settings.profileName.trim() || 'Ospite';
   const nameInitial = displayName.slice(0, 1).toUpperCase();
 
@@ -523,14 +603,54 @@ export function SettingsView({
     return <Database size={20} strokeWidth={2} />;
   };
 
+  const toggleActiveColor = lg.accentId === 'white' ? '#30D158' : lg.accentHex;
+  const renderSwitch = (checked: boolean, onToggle: (next: boolean) => void, ariaLabel: string) => {
+    if (lg.enabled) {
+      return (
+        <LiquidToggle
+          checked={checked}
+          onChange={onToggle}
+          theme="dark"
+          activeColor={toggleActiveColor}
+          ariaLabel={ariaLabel}
+          className="lumaLiquidToggle"
+        />
+      );
+    }
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={ariaLabel}
+        className={`toggleSwitch${checked ? ' on' : ''}`}
+        onClick={() => onToggle(!checked)}
+      >
+        <span className="toggleThumb" />
+      </button>
+    );
+  };
+
   const sectionResetLabel =
     subRoute === 'appearance' && isAppearanceModified
       ? 'Ripristina Aspetto'
-      : subRoute === 'playback' && isPlaybackModified
-        ? 'Ripristina Riproduzione'
-        : subRoute === 'party' && isPartyModified
-          ? 'Ripristina Watch Party'
-          : null;
+      : subRoute === 'glass' && isGlassModified
+        ? 'Ripristina LiquidGlass'
+        : subRoute === 'playback' && isPlaybackModified
+          ? 'Ripristina Riproduzione'
+          : subRoute === 'party' && isPartyModified
+            ? 'Ripristina Watch Party'
+            : null;
+
+  const glassPreviewItems = useMemo<LiquidTabItem[]>(
+    () => [
+      { id: 'home', label: 'Home', icon: <HomeCustomIcon active={glassPreviewTab === 'home'} size={20} /> },
+      { id: 'news', label: 'Novità', icon: <NewsGridIcon active={glassPreviewTab === 'news'} size={19} /> },
+      { id: 'explore', label: 'Esplora', icon: <ExploreCustomIcon active={glassPreviewTab === 'explore'} size={20} /> },
+      { id: 'library', label: 'Libreria', icon: <LibraryCustomIcon active={glassPreviewTab === 'library'} size={19} /> },
+    ],
+    [glassPreviewTab]
+  );
 
   return (
     <motion.div
@@ -552,33 +672,76 @@ export function SettingsView({
       />
 
       <header className="detailTopBar scrolled">
-        <button
-          type="button"
-          className="detailBarBtn tapScaleBtn"
-          onClick={onBack}
-          aria-label={subRoute ? 'Torna a Impostazioni' : 'Chiudi impostazioni'}
-        >
-          <ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />
-        </button>
+        {lg.enabled ? (
+          <LiquidButton
+            shape="circle"
+            size="sm"
+            variant="regular"
+            theme="dark"
+            blur={lg.blur}
+            refractionHeight={10}
+            refractionAmount={Math.min(22, lg.refraction)}
+            surfaceColor={lg.controlSurface}
+            chromaticAberration={lg.chromatic ? 0.45 : 0}
+            className="lumaDetailBarGlassBtn"
+            onClick={onBack}
+            aria-label={subRoute ? 'Torna a Impostazioni' : 'Chiudi impostazioni'}
+            icon={<ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />}
+          />
+        ) : (
+          <button
+            type="button"
+            className="detailBarBtn tapScaleBtn"
+            onClick={onBack}
+            aria-label={subRoute ? 'Torna a Impostazioni' : 'Chiudi impostazioni'}
+          >
+            <ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />
+          </button>
+        )}
 
         <span className="detailBarTitle" style={{ opacity: 1 }}>
           {subRoute ? ROUTE_TITLES[subRoute] : 'Impostazioni'}
         </span>
 
         {sectionResetLabel ? (
-          <button
-            type="button"
-            className="detailBarBtn tapScaleBtn"
-            aria-label={sectionResetLabel}
-            title={sectionResetLabel}
-            onClick={() => {
-              if (subRoute === 'appearance') handleResetAppearance();
-              else if (subRoute === 'playback') handleResetPlayback();
-              else if (subRoute === 'party') handleResetParty();
-            }}
-          >
-            <RotateCcw size={17} />
-          </button>
+          lg.enabled ? (
+            <LiquidButton
+              shape="circle"
+              size="sm"
+              variant="regular"
+              theme="dark"
+              blur={lg.blur}
+              refractionHeight={10}
+              refractionAmount={Math.min(22, lg.refraction)}
+              surfaceColor={lg.controlSurface}
+              chromaticAberration={lg.chromatic ? 0.45 : 0}
+              className="lumaDetailBarGlassBtn"
+              aria-label={sectionResetLabel}
+              title={sectionResetLabel}
+              onClick={() => {
+                if (subRoute === 'appearance') handleResetAppearance();
+                else if (subRoute === 'glass') handleResetGlass();
+                else if (subRoute === 'playback') handleResetPlayback();
+                else if (subRoute === 'party') handleResetParty();
+              }}
+              icon={<RotateCcw size={17} />}
+            />
+          ) : (
+            <button
+              type="button"
+              className="detailBarBtn tapScaleBtn"
+              aria-label={sectionResetLabel}
+              title={sectionResetLabel}
+              onClick={() => {
+                if (subRoute === 'appearance') handleResetAppearance();
+                else if (subRoute === 'glass') handleResetGlass();
+                else if (subRoute === 'playback') handleResetPlayback();
+                else if (subRoute === 'party') handleResetParty();
+              }}
+            >
+              <RotateCcw size={17} />
+            </button>
+          )
         ) : (
           <span style={{ width: 42, flexShrink: 0 }} />
         )}
@@ -661,6 +824,32 @@ export function SettingsView({
                   ))}
                 </div>
 
+                <button
+                  type="button"
+                  className="settingsProfileBanner settingsGlassHubBanner tapScaleBtn"
+                  onClick={() => onOpenSubRoute('glass')}
+                >
+                  <span
+                    className="settingsHubIconCircle"
+                    style={{ color: '#a78bfa', background: 'rgba(167, 139, 250, 0.18)' }}
+                    aria-hidden="true"
+                  >
+                    <Droplets size={20} strokeWidth={2} />
+                  </span>
+                  <span className="settingsProfileCopy">
+                    <span className="settingsProfileName">LiquidGlass</span>
+                    <span className="settingsProfileSub">
+                      {settings.liquidGlassMobile
+                        ? `Attivo · ${
+                            GLASS_PROFILE_OPTIONS.find((p) => p.id === settings.glassProfile)
+                              ?.label || 'Bilanciato'
+                          } · ${Math.round(settings.glassRefraction)}px`
+                        : 'Rifrazione, sfocatura e opacità vetro'}
+                    </span>
+                  </span>
+                  <ChevronRight size={18} className="settingsTileChev" aria-hidden="true" />
+                </button>
+
                 <div className="settingsEyebrow" style={{ marginTop: 8 }}>
                   Controlli rapidi
                 </div>
@@ -693,20 +882,35 @@ export function SettingsView({
 
                   <div className="settingsRow">
                     <div className="settingsRowCopy">
+                      <div className="settingsRowTitle">Liquid Glass</div>
+                      <div className="settingsRowDesc">
+                        Vetro ottico rifrattivo iOS 26 su navbar, pulsanti e modali
+                      </div>
+                    </div>
+                    {renderSwitch(
+                      settings.liquidGlassMobile,
+                      (next) => {
+                        onUpdateSettings({ liquidGlassMobile: next });
+                        showToast(next ? 'Liquid Glass attivo' : 'Vetro classico attivo');
+                      },
+                      'Attiva Liquid Glass'
+                    )}
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className="settingsRow">
+                    <div className="settingsRowCopy">
                       <div className="settingsRowTitle">Anteprima trailer automatica</div>
                       <div className="settingsRowDesc">
                         Avvia il trailer muto nella scheda dopo 4s
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.trailerPreview}
-                      className={`toggleSwitch${settings.trailerPreview ? ' on' : ''}`}
-                      onClick={() => onUpdateSettings({ trailerPreview: !settings.trailerPreview })}
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.trailerPreview,
+                      (next) => onUpdateSettings({ trailerPreview: next }),
+                      'Anteprima trailer automatica'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -718,17 +922,11 @@ export function SettingsView({
                         Passa subito all’episodio successivo al termine
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.autoNextEpisode}
-                      className={`toggleSwitch${settings.autoNextEpisode ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ autoNextEpisode: !settings.autoNextEpisode })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.autoNextEpisode,
+                      (next) => onUpdateSettings({ autoNextEpisode: next }),
+                      'Prossimo episodio automatico'
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -1266,15 +1464,11 @@ export function SettingsView({
                         Nascondilo per copertine completamente pulite
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.showRatings}
-                      className={`toggleSwitch${settings.showRatings ? ' on' : ''}`}
-                      onClick={() => onUpdateSettings({ showRatings: !settings.showRatings })}
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.showRatings,
+                      (next) => onUpdateSettings({ showRatings: next }),
+                      'Mostra voti sui poster'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1284,15 +1478,11 @@ export function SettingsView({
                       <div className="settingsRowTitle">Scorrimento automatico banner</div>
                       <div className="settingsRowDesc">Cambia slide in evidenza ogni 8 secondi</div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.heroAutoplay}
-                      className={`toggleSwitch${settings.heroAutoplay ? ' on' : ''}`}
-                      onClick={() => onUpdateSettings({ heroAutoplay: !settings.heroAutoplay })}
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.heroAutoplay,
+                      (next) => onUpdateSettings({ heroAutoplay: next }),
+                      'Scorrimento automatico banner'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1304,15 +1494,226 @@ export function SettingsView({
                         Transizioni più rapide e leggere per risparmio batteria
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.reducedMotion}
-                      className={`toggleSwitch${settings.reducedMotion ? ' on' : ''}`}
-                      onClick={() => onUpdateSettings({ reducedMotion: !settings.reducedMotion })}
+                    {renderSwitch(
+                      settings.reducedMotion,
+                      (next) => onUpdateSettings({ reducedMotion: next }),
+                      'Riduci animazioni'
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {subRoute === 'glass' && (
+              <motion.div
+                key="settings-sub-glass"
+                className="settingsRoutePane"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 18, transition: { duration: 0.16, ease: 'easeOut' } }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {/* Sonora-style Live Optical Preview Stage */}
+                <div className="glassPreviewStage" aria-label="Anteprima live LiquidGlass">
+                  <div className="glassPreviewStripes" aria-hidden="true">
+                    <span className="glassPreviewStripe light" />
+                    <span className="glassPreviewStripe dark" />
+                    <span className="glassPreviewStripe light" />
+                    <span className="glassPreviewStripe dark" />
+                    <span className="glassPreviewStripe light" />
+                    <span className="glassPreviewStripe dark" />
+                  </div>
+
+                  <div className="glassPreviewTopPills">
+                    <LiquidButton
+                      variant="tinted"
+                      tint={lg.primaryTint}
+                      theme="dark"
+                      shape="capsule"
+                      size="sm"
+                      blur={Math.max(1, lg.blur * 0.6)}
+                      refractionHeight={10}
+                      refractionAmount={lg.refraction}
+                      chromaticAberration={lg.chromatic ? 0.55 : 0}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      style={{ color: lg.primaryTintText }}
+                      onClick={() => showToast('Tinted Glass')}
                     >
-                      <span className="toggleThumb" />
-                    </button>
+                      Tinted
+                    </LiquidButton>
+
+                    <LiquidButton
+                      variant="regular"
+                      theme="dark"
+                      shape="capsule"
+                      size="sm"
+                      blur={lg.blur}
+                      refractionHeight={10}
+                      refractionAmount={lg.refraction}
+                      surfaceColor={lg.controlSurface}
+                      chromaticAberration={lg.chromatic ? 0.55 : 0}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      onClick={() => showToast('Frosted Surface')}
+                    >
+                      Surface
+                    </LiquidButton>
+                  </div>
+
+                  <div className="glassPreviewNavWrap">
+                    <LiquidBottomTabs
+                      items={glassPreviewItems}
+                      activeId={glassPreviewTab}
+                      onChange={setGlassPreviewTab}
+                      variant="regular"
+                      theme="dark"
+                      accentColor={lg.navActiveColor}
+                      barBlur={lg.blur}
+                      barRefractionAmount={lg.refraction}
+                      barSurfaceColor={lg.neutralSurface}
+                      chromaticAberration={lg.chromatic ? 0.75 : 0}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      showLabels
+                      className="lumaLiquidTabs lumaGlassPreviewTabs"
+                      ariaLabel="Anteprima barra LiquidGlass"
+                    />
+                  </div>
+                </div>
+
+                <div className="settingsEyebrow" style={{ marginTop: 4 }}>
+                  Profilo vetro & ottica
+                </div>
+                <div className="settingsCard">
+                  <div className="settingsRow">
+                    <div className="settingsRowCopy">
+                      <div className="settingsRowTitle">Attiva Liquid Glass</div>
+                      <div className="settingsRowDesc">
+                        Applica il motore ottico su navbar, bottoni, player e modali
+                      </div>
+                    </div>
+                    {renderSwitch(
+                      settings.liquidGlassMobile,
+                      (next) => {
+                        onUpdateSettings({ liquidGlassMobile: next });
+                        showToast(next ? 'Liquid Glass attivo' : 'Vetro classico attivo');
+                      },
+                      'Attiva Liquid Glass'
+                    )}
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className={`settingsCardBlock${!settings.liquidGlassMobile ? ' isGlassDimmed' : ''}`}>
+                    <div className="settingsBlockLabel">Profilo ottico LiquidGlass</div>
+                    <div
+                      className="filterPills gpuSegmented settingsFullSegmented"
+                      role="tablist"
+                      aria-label="Profilo ottico LiquidGlass"
+                      style={
+                        {
+                          '--seg-idx': glassProfileSegIdx,
+                          '--seg-count': GLASS_PROFILE_OPTIONS.length,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <span className="gpuSegSlider" aria-hidden="true" />
+                      {GLASS_PROFILE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={settings.glassProfile === opt.id}
+                          disabled={!settings.liquidGlassMobile}
+                          className={`filterPillBtn${settings.glassProfile === opt.id ? ' active' : ''}`}
+                          onClick={() => handleSelectGlassProfile(opt.id)}
+                        >
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className={`settingsCardBlock glassSliderBlock${!settings.liquidGlassMobile ? ' isGlassDimmed' : ''}`}>
+                    <LiquidSlider
+                      value={settings.glassRefraction}
+                      min={0}
+                      max={42}
+                      step={1}
+                      label="Intensità rifrazione lente"
+                      formatValue={(v) => `${Math.round(v)} px`}
+                      activeColor={toggleActiveColor}
+                      theme="dark"
+                      disabled={!settings.liquidGlassMobile}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          glassRefraction: Math.round(val),
+                          glassProfile: 'balanced',
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className={`settingsCardBlock glassSliderBlock${!settings.liquidGlassMobile ? ' isGlassDimmed' : ''}`}>
+                    <LiquidSlider
+                      value={settings.glassBlur}
+                      min={0}
+                      max={12}
+                      step={0.5}
+                      label="Sfocatura vetro (Blur)"
+                      formatValue={(v) => `${v.toFixed(1)} px`}
+                      activeColor={toggleActiveColor}
+                      theme="dark"
+                      disabled={!settings.liquidGlassMobile}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          glassBlur: Math.round(val * 2) / 2,
+                          glassProfile: 'balanced',
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className={`settingsCardBlock glassSliderBlock${!settings.liquidGlassMobile ? ' isGlassDimmed' : ''}`}>
+                    <LiquidSlider
+                      value={Math.round(settings.glassSurfaceOpacity * 100)}
+                      min={2}
+                      max={26}
+                      step={1}
+                      label="Opacità superficie vetro"
+                      formatValue={(v) => `${Math.round(v)}%`}
+                      activeColor={toggleActiveColor}
+                      theme="dark"
+                      disabled={!settings.liquidGlassMobile}
+                      disableSvgFilter={!settings.liquidGlassMobile}
+                      onChange={(val) =>
+                        onUpdateSettings({
+                          glassSurfaceOpacity: Math.round(val) / 100,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="settingsDivider" />
+
+                  <div className={`settingsRow${!settings.liquidGlassMobile ? ' isGlassDimmed' : ''}`}>
+                    <div className="settingsRowCopy">
+                      <div className="settingsRowTitle">Dispersione cromatica sui bordi</div>
+                      <div className="settingsRowDesc">
+                        Rifrazione prismatica RGB sui contorni della lente
+                      </div>
+                    </div>
+                    {renderSwitch(
+                      settings.glassChromatic,
+                      (next) => onUpdateSettings({ glassChromatic: next }),
+                      'Dispersione cromatica sui bordi'
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -1396,15 +1797,11 @@ export function SettingsView({
                         Avvia il trailer muto in copertina dopo 4 secondi
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.trailerPreview}
-                      className={`toggleSwitch${settings.trailerPreview ? ' on' : ''}`}
-                      onClick={() => onUpdateSettings({ trailerPreview: !settings.trailerPreview })}
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.trailerPreview,
+                      (next) => onUpdateSettings({ trailerPreview: next }),
+                      'Anteprima trailer nella scheda'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1416,17 +1813,11 @@ export function SettingsView({
                         Avvia subito l’episodio successivo al termine
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.autoNextEpisode}
-                      className={`toggleSwitch${settings.autoNextEpisode ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ autoNextEpisode: !settings.autoNextEpisode })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.autoNextEpisode,
+                      (next) => onUpdateSettings({ autoNextEpisode: next }),
+                      'Prossimo episodio automatico'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1436,17 +1827,11 @@ export function SettingsView({
                       <div className="settingsRowTitle">Salva punto di visione</div>
                       <div className="settingsRowDesc">Aggiorna la riga “Continua a guardare”</div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.saveWatchHistory}
-                      className={`toggleSwitch${settings.saveWatchHistory ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ saveWatchHistory: !settings.saveWatchHistory })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.saveWatchHistory,
+                      (next) => onUpdateSettings({ saveWatchHistory: next }),
+                      'Salva punto di visione'
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -1469,17 +1854,11 @@ export function SettingsView({
                         Mostra i messaggi in arrivo quando il pannello chat è chiuso
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.partyFloatingBubbles}
-                      className={`toggleSwitch${settings.partyFloatingBubbles ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ partyFloatingBubbles: !settings.partyFloatingBubbles })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.partyFloatingBubbles,
+                      (next) => onUpdateSettings({ partyFloatingBubbles: next }),
+                      'Bolle chat sopra il video'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1491,17 +1870,11 @@ export function SettingsView({
                         Mostra subito la chat quando crei o entri in una stanza
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.partyAutoOpenChat}
-                      className={`toggleSwitch${settings.partyAutoOpenChat ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ partyAutoOpenChat: !settings.partyAutoOpenChat })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.partyAutoOpenChat,
+                      (next) => onUpdateSettings({ partyAutoOpenChat: next }),
+                      'Apri chat automaticamente'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1513,17 +1886,11 @@ export function SettingsView({
                         Permesso predefinito quando crei una nuova stanza
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.partyDefaultAllowAll}
-                      className={`toggleSwitch${settings.partyDefaultAllowAll ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ partyDefaultAllowAll: !settings.partyDefaultAllowAll })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.partyDefaultAllowAll,
+                      (next) => onUpdateSettings({ partyDefaultAllowAll: next }),
+                      'Tutti controllano il video'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1535,13 +1902,9 @@ export function SettingsView({
                         Feedback aptico quando trascini un messaggio per citarlo
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.partySwipeHaptics}
-                      className={`toggleSwitch${settings.partySwipeHaptics ? ' on' : ''}`}
-                      onClick={() => {
-                        const next = !settings.partySwipeHaptics;
+                    {renderSwitch(
+                      settings.partySwipeHaptics,
+                      (next) => {
                         onUpdateSettings({ partySwipeHaptics: next });
                         if (next) {
                           try {
@@ -1558,10 +1921,9 @@ export function SettingsView({
                           } catch {
                           }
                         }
-                      }}
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                      },
+                      'Vibrazione allo swipe per rispondere'
+                    )}
                   </div>
 
                   <div className="settingsDivider" />
@@ -1573,17 +1935,11 @@ export function SettingsView({
                         Mostra gli avatar circolari accanto ai messaggi degli amici
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.partyShowAvatars}
-                      className={`toggleSwitch${settings.partyShowAvatars ? ' on' : ''}`}
-                      onClick={() =>
-                        onUpdateSettings({ partyShowAvatars: !settings.partyShowAvatars })
-                      }
-                    >
-                      <span className="toggleThumb" />
-                    </button>
+                    {renderSwitch(
+                      settings.partyShowAvatars,
+                      (next) => onUpdateSettings({ partyShowAvatars: next }),
+                      'Foto profilo in chat'
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -1794,13 +2150,27 @@ export function SettingsView({
         {toast && (
           <motion.div
             key="settings-toast"
-            className="settingsToast"
+            className={`settingsToast${lg.enabled ? ' isLiquidGlass' : ''}`}
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.18 }}
           >
-            {toast}
+            {lg.enabled ? (
+              <LiquidGlassSurface
+                variant="regular"
+                theme="dark"
+                shape="capsule"
+                blur={10}
+                refractionHeight={12}
+                refractionAmount={18}
+                className="lumaToastGlass"
+              >
+                {toast}
+              </LiquidGlassSurface>
+            ) : (
+              toast
+            )}
           </motion.div>
         )}
       </AnimatePresence>

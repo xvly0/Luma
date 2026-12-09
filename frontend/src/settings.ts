@@ -2,6 +2,7 @@ export type ThemeId = 'obsidian' | 'amoled' | 'midnight' | 'crimson';
 export type AccentId = 'red' | 'white' | 'blue' | 'emerald' | 'violet';
 export type FullscreenOrientationId = 'left' | 'right' | 'sensor';
 export type StartTabId = 'home' | 'news' | 'explore' | 'library';
+export type GlassProfileId = 'light' | 'balanced' | 'vivid';
 
 export interface AppSettings {
   theme: ThemeId;
@@ -13,6 +14,12 @@ export interface AppSettings {
   mobileGridCols: 2 | 3;
   heroAutoplay: boolean;
   reducedMotion: boolean;
+  liquidGlassMobile: boolean;
+  glassProfile: GlassProfileId;
+  glassRefraction: number;
+  glassBlur: number;
+  glassSurfaceOpacity: number;
+  glassChromatic: boolean;
   startTab: StartTabId;
   trailerPreview: boolean;
   autoNextEpisode: boolean;
@@ -36,6 +43,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mobileGridCols: 3,
   heroAutoplay: true,
   reducedMotion: false,
+  liquidGlassMobile: true,
+  glassProfile: 'balanced',
+  glassRefraction: 24,
+  glassBlur: 1.5,
+  glassSurfaceOpacity: 0.12,
+  glassChromatic: true,
   startTab: 'home',
   trailerPreview: true,
   autoNextEpisode: false,
@@ -124,9 +137,33 @@ export function loadSettings(): AppSettings {
       };
     }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    let migratedBlur = parsed.glassBlur;
+    let migratedChromatic = parsed.glassChromatic;
+    try {
+      if (
+        !localStorage.getItem('vela_lg_blur_v2') &&
+        parsed.glassBlur === 5 &&
+        (!parsed.glassProfile || parsed.glassProfile === 'balanced')
+      ) {
+        migratedBlur = 1.5;
+        localStorage.setItem('vela_lg_blur_v2', '1');
+      }
+      if (!localStorage.getItem('vela_lg_chroma_v1')) {
+        if (
+          parsed.glassChromatic === false &&
+          (!parsed.glassProfile || parsed.glassProfile === 'balanced')
+        ) {
+          migratedChromatic = true;
+        }
+        localStorage.setItem('vela_lg_chroma_v1', '1');
+      }
+    } catch {
+    }
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      ...(migratedBlur !== undefined ? { glassBlur: migratedBlur } : {}),
+      ...(migratedChromatic !== undefined ? { glassChromatic: migratedChromatic } : {}),
       profileName:
         typeof parsed.profileName === 'string' ? parsed.profileName : legacyName,
       profileNameColor:

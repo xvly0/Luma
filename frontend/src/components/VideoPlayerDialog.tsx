@@ -39,6 +39,8 @@ import { getCachedAvatarSrc } from '../utils/avatarCache';
 import { registerBackHandler } from '../utils/backGuard';
 import { PlaySolidIcon } from './Icons';
 import { WatchPartyModal } from './WatchPartyModal';
+import { LiquidButton } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import {
   CHRISTMAS_ENABLED,
   WatchPartyChristmasSnow,
@@ -301,6 +303,7 @@ export function VideoPlayerDialog({
   onSaveProgress,
   onChangeRequest,
 }: VideoPlayerDialogProps) {
+  const lg = useMobileLiquidGlass();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const videoPaneRef = useRef<HTMLDivElement>(null);
@@ -3237,30 +3240,73 @@ export function VideoPlayerDialog({
 
               <div className="playerTopRight">
                 {!isPartyActive && !request?.isTrailer && onStartParty && (
-                  <button
-                    type="button"
-                    className="playerNextPill playerPartyIconPill tapScaleBtn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      videoRef.current?.pause();
-                      setOpenMenu('none');
-                      setPlayerPartyModalOpen(true);
-                    }}
-                    aria-label="Watch Party"
-                    title="Watch Party"
-                  >
-                    <Users size={15} strokeWidth={2.15} />
-                  </button>
+                  lg.enabled ? (
+                    <LiquidButton
+                      shape="circle"
+                      size="sm"
+                      variant="regular"
+                      theme="dark"
+                      blur={Math.min(4, lg.blur)}
+                      refractionHeight={10}
+                      refractionAmount={Math.min(20, lg.refraction)}
+                      surfaceColor={lg.controlSurface}
+                      chromaticAberration={lg.chromatic ? 0.45 : 0}
+                      className="lumaPlayerPartyGlassBtn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        videoRef.current?.pause();
+                        setOpenMenu('none');
+                        setPlayerPartyModalOpen(true);
+                      }}
+                      aria-label="Watch Party"
+                      title="Watch Party"
+                      icon={<Users size={16} strokeWidth={2.1} />}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="playerNextPill playerPartyIconPill tapScaleBtn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        videoRef.current?.pause();
+                        setOpenMenu('none');
+                        setPlayerPartyModalOpen(true);
+                      }}
+                      aria-label="Watch Party"
+                      title="Watch Party"
+                    >
+                      <Users size={15} strokeWidth={2.15} />
+                    </button>
+                  )
                 )}
                 {nextEpisode && (
-                  <button
-                    type="button"
-                    className="playerNextPill tapScaleBtn"
-                    onClick={handleNextEpisode}
-                  >
-                    <span>Ep. {nextEpisode.number}</span>
-                    <SkipForward size={14} strokeWidth={2.2} />
-                  </button>
+                  lg.enabled ? (
+                    <LiquidButton
+                      shape="capsule"
+                      size="sm"
+                      variant="regular"
+                      theme="dark"
+                      blur={Math.min(4, lg.blur)}
+                      refractionHeight={10}
+                      refractionAmount={Math.min(20, lg.refraction)}
+                      surfaceColor={lg.controlSurface}
+                      chromaticAberration={lg.chromatic ? 0.45 : 0}
+                      className="lumaPlayerNextGlassBtn"
+                      onClick={handleNextEpisode}
+                      trailingIcon={<SkipForward size={14} strokeWidth={2.2} />}
+                    >
+                      <span>Ep. {nextEpisode.number}</span>
+                    </LiquidButton>
+                  ) : (
+                    <button
+                      type="button"
+                      className="playerNextPill tapScaleBtn"
+                      onClick={handleNextEpisode}
+                    >
+                      <span>Ep. {nextEpisode.number}</span>
+                      <SkipForward size={14} strokeWidth={2.2} />
+                    </button>
+                  )
                 )}
               </div>
             </div>

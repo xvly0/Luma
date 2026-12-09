@@ -10,6 +10,9 @@ import {
 } from '../utils/watchParty';
 import { useCachedAvatarSrc } from '../utils/avatarCache';
 import { registerBackHandler } from '../utils/backGuard';
+import { useLiquidModalSpring } from '../utils/useLiquidModalSpring';
+import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
+import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import type {
   PlaybackRequest,
   WatchPartyRoomSnapshot,
@@ -43,6 +46,8 @@ export function WatchPartyModal({
   onClose,
   onStartParty,
 }: WatchPartyModalProps) {
+  const lg = useMobileLiquidGlass();
+  const modalSpring = useLiquidModalSpring(open, lg.enabled);
   const isInviteFlow = Boolean(inviteCode);
   const initialTab: ModalTab = isInviteFlow ? 'join' : targetRequest ? 'create' : 'join';
   const [wasOpen, setWasOpen] = useState(open);
@@ -304,30 +309,33 @@ export function WatchPartyModal({
 
   const previewMedia = isInviteFlow ? inviteRoom?.room.media : targetRequest;
 
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="watch-party-modal"
-          className="partyModalOverlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Watch Party"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
+  if (lg.enabled) {
+    if (!modalSpring.mounted) return null;
+
+    return (
+      <div
+        className="partyModalOverlay isLiquidGlass"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Watch Party"
+        style={{ pointerEvents: open ? 'auto' : 'none' }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && open) onClose();
+        }}
+      >
+        <div
+          ref={modalSpring.scrimRef}
+          className="lumaDialogScrim"
+          onClick={() => {
+            if (open) onClose();
           }}
-        >
-          <motion.div
-            className="partyModalCard"
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          >
+          aria-hidden="true"
+        />
+
+        <div className="partyModalCard isLiquidGlass">
+          {(() => {
+            const modalInner = (
+              <>
             <div className="partyModalHeader">
               <div className="partyModalHeading">
                 <span className="partyModalBadgeIcon" aria-hidden="true">
@@ -350,14 +358,30 @@ export function WatchPartyModal({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                className="partyModalCloseBtn tapScaleBtn"
-                onClick={onClose}
-                aria-label="Chiudi"
-              >
-                <X size={18} strokeWidth={2.2} />
-              </button>
+              {lg.enabled ? (
+                <LiquidButton
+                  shape="circle"
+                  size="sm"
+                  variant="clear"
+                  theme="dark"
+                  blur={2}
+                  refractionHeight={8}
+                  refractionAmount={14}
+                  className="lumaModalCloseGlassBtn"
+                  onClick={onClose}
+                  aria-label="Chiudi"
+                  icon={<X size={17} strokeWidth={2.2} />}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="partyModalCloseBtn tapScaleBtn"
+                  onClick={onClose}
+                  aria-label="Chiudi"
+                >
+                  <X size={18} strokeWidth={2.2} />
+                </button>
+              )}
             </div>
 
             {!isInviteFlow && targetRequest && (
@@ -485,18 +509,46 @@ export function WatchPartyModal({
                     )}
                   </AnimatePresence>
 
-                  <button
-                    type="submit"
-                    className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
-                    disabled={submitting}
-                  >
-                    {submitting ? (
-                      <Loader2 size={18} className="spinSlow" />
-                    ) : (
-                      <Users size={18} strokeWidth={2.2} />
-                    )}
-                    <span>{submitting ? 'Creazione stanza…' : 'Avvia Watch Party'}</span>
-                  </button>
+                  {lg.enabled ? (
+                    <LiquidButton
+                      type="submit"
+                      variant="tinted"
+                      tint={lg.primaryTint}
+                      theme="dark"
+                      shape="capsule"
+                      size="lg"
+                      fullWidth
+                      blur={Math.max(1.5, lg.blur * 0.6)}
+                      refractionHeight={12}
+                      refractionAmount={Math.min(24, lg.refraction)}
+                      chromaticAberration={lg.chromatic ? 0.5 : 0}
+                      disabled={submitting}
+                      className="lumaPartySubmitGlassBtn"
+                      style={{ color: lg.primaryTintText }}
+                      icon={
+                        submitting ? (
+                          <Loader2 size={18} className="spinSlow" />
+                        ) : (
+                          <Users size={18} strokeWidth={2.2} />
+                        )
+                      }
+                    >
+                      <span>{submitting ? 'Creazione stanza…' : 'Avvia Watch Party'}</span>
+                    </LiquidButton>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
+                      disabled={submitting}
+                    >
+                      {submitting ? (
+                        <Loader2 size={18} className="spinSlow" />
+                      ) : (
+                        <Users size={18} strokeWidth={2.2} />
+                      )}
+                      <span>{submitting ? 'Creazione stanza…' : 'Avvia Watch Party'}</span>
+                    </button>
+                  )}
                 </motion.form>
                   ) : (
                     <motion.form
@@ -584,24 +636,379 @@ export function WatchPartyModal({
                     )}
                   </AnimatePresence>
 
-                  <button
-                    type="submit"
-                    className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
-                    disabled={submitting || (isInviteFlow && (inviteLoading || !inviteRoom))}
-                  >
-                    {submitting ? (
-                      <Loader2 size={18} className="spinSlow" />
-                    ) : (
-                      <LogIn size={18} strokeWidth={2.2} />
-                    )}
-                    <span>{submitting ? 'Connessione…' : 'Entra nella stanza'}</span>
-                  </button>
+                  {lg.enabled ? (
+                    <LiquidButton
+                      type="submit"
+                      variant="tinted"
+                      tint={lg.primaryTint}
+                      theme="dark"
+                      shape="capsule"
+                      size="lg"
+                      fullWidth
+                      blur={Math.max(1.5, lg.blur * 0.6)}
+                      refractionHeight={12}
+                      refractionAmount={Math.min(24, lg.refraction)}
+                      chromaticAberration={lg.chromatic ? 0.5 : 0}
+                      disabled={submitting || (isInviteFlow && (inviteLoading || !inviteRoom))}
+                      className="lumaPartySubmitGlassBtn"
+                      style={{ color: lg.primaryTintText }}
+                      icon={
+                        submitting ? (
+                          <Loader2 size={18} className="spinSlow" />
+                        ) : (
+                          <LogIn size={18} strokeWidth={2.2} />
+                        )
+                      }
+                    >
+                      <span>{submitting ? 'Connessione…' : 'Entra nella stanza'}</span>
+                    </LiquidButton>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
+                      disabled={submitting || (isInviteFlow && (inviteLoading || !inviteRoom))}
+                    >
+                      {submitting ? (
+                        <Loader2 size={18} className="spinSlow" />
+                      ) : (
+                        <LogIn size={18} strokeWidth={2.2} />
+                      )}
+                      <span>{submitting ? 'Connessione…' : 'Entra nella stanza'}</span>
+                    </button>
+                  )}
                 </motion.form>
               )}
                 </AnimatePresence>
               </div>
             </div>
-          </motion.div>
+                </>
+              );
+
+            return (
+              <LiquidGlassSurface
+                ref={modalSpring.surfaceRef}
+                preset="dialog"
+                variant="regular"
+                theme="dark"
+                shape="rounded-rect"
+                cornerRadius={32}
+                blur={8}
+                refractionHeight={24}
+                refractionAmount={48}
+                depthEffect={1.0}
+                surfaceColor="rgba(18, 18, 18, 0.40)"
+                highlight={{ style: 'plain', width: 0.65, blurRadius: 0.25, alpha: 0.38 }}
+                chromaticAberration={lg.chromatic ? 0.35 : 0}
+                initialSize={{ width: 356, height: 420 }}
+                className="lumaModalGlassSurface"
+              >
+                {modalInner}
+              </LiquidGlassSurface>
+            );
+          })()}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="watch-party-modal-classic"
+          className="partyModalOverlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Watch Party"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            className="partyModalCard"
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          >
+              <div className="partyModalHeader">
+                <div className="partyModalHeading">
+                  <span className="partyModalBadgeIcon" aria-hidden="true">
+                    <Users size={16} strokeWidth={2.1} />
+                  </span>
+                  <div>
+                    <h2 className="partyModalTitle">
+                      {isInviteFlow
+                        ? 'Invito Watch Party'
+                        : !targetRequest
+                          ? 'Unisciti al Watch Party'
+                          : 'Watch Party'}
+                    </h2>
+                    <p className="partyModalSub">
+                      {isInviteFlow
+                        ? `Stanza ${extractRoomCode(inviteCode || '')}`
+                        : !targetRequest
+                          ? 'Inserisci il codice della stanza'
+                          : 'Guarda sincronizzato con gli amici'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="partyModalCloseBtn tapScaleBtn"
+                  onClick={onClose}
+                  aria-label="Chiudi"
+                >
+                  <X size={18} strokeWidth={2.2} />
+                </button>
+              </div>
+
+              {!isInviteFlow && targetRequest && (
+                <div className="partyModalTabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'create'}
+                    className={`partyModalTabBtn${tab === 'create' ? ' active' : ''}`}
+                    onClick={() => handleSwitchTab('create')}
+                  >
+                    {tab === 'create' && (
+                      <motion.span
+                        layoutId="partyModalTabPill"
+                        className="partyModalTabBg"
+                        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    )}
+                    <span style={{ position: 'relative', zIndex: 1 }}>Crea stanza</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'join'}
+                    className={`partyModalTabBtn${tab === 'join' ? ' active' : ''}`}
+                    onClick={() => handleSwitchTab('join')}
+                  >
+                    {tab === 'join' && (
+                      <motion.span
+                        layoutId="partyModalTabPill"
+                        className="partyModalTabBg"
+                        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    )}
+                    <span style={{ position: 'relative', zIndex: 1 }}>Unisciti</span>
+                  </button>
+                </div>
+              )}
+
+              <div
+                ref={bodyAnimRef}
+                className="partyModalBodyAnim"
+                style={{ position: 'relative' }}
+              >
+                <div ref={bodyMeasureRef} className="partyModalBodyMeasure">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {tab === 'create' && targetRequest ? (
+                      <motion.form
+                        key="party-tab-create-classic"
+                        className="partyModalForm"
+                        onSubmit={handleCreate}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -10 }}
+                        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                        <div className="partyPreviewCard">
+                          {targetRequest.cover && (
+                            <img src={targetRequest.cover} alt="" className="partyPreviewThumb" />
+                          )}
+                          <div className="partyPreviewMeta">
+                            <div className="partyPreviewTitle">{targetRequest.titleName}</div>
+                            <div className="partyPreviewSub">
+                              {targetRequest.type === 'tv' && targetRequest.episode
+                                ? `Stagione ${targetRequest.seasonNumber || 1} · Ep. ${targetRequest.episode.number}`
+                                : targetRequest.year || 'Film'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {renderProfileStrip()}
+
+                        <div className="partyField">
+                          <span className="partyFieldLabel">Controlli riproduzione</span>
+                          <div className="partyPermRow">
+                            <button
+                              type="button"
+                              className={`partyPermChip${!allowAllControls ? ' active' : ''}`}
+                              onClick={() => setAllowAllControls(false)}
+                            >
+                              {!allowAllControls && (
+                                <motion.span
+                                  layoutId="partyPermPill"
+                                  className="partyPermPillBg"
+                                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                                />
+                              )}
+                              <span className="partyPermContent">
+                                <Crown size={14} />
+                                <span>Solo Host</span>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`partyPermChip${allowAllControls ? ' active' : ''}`}
+                              onClick={() => setAllowAllControls(true)}
+                            >
+                              {allowAllControls && (
+                                <motion.span
+                                  layoutId="partyPermPill"
+                                  className="partyPermPillBg"
+                                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                                />
+                              )}
+                              <span className="partyPermContent">
+                                <Users size={14} />
+                                <span>Tutti</span>
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <AnimatePresence>
+                          {errorMsg && (
+                            <motion.p
+                              key="create-err-classic"
+                              className="partyModalError"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.2 }}
+                            >
+                              {errorMsg}
+                            </motion.p>
+                          )}
+                        </AnimatePresence>
+
+                        <button
+                          type="submit"
+                          className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
+                          disabled={submitting}
+                        >
+                          {submitting ? (
+                            <Loader2 size={18} className="spinSlow" />
+                          ) : (
+                            <Users size={18} strokeWidth={2.2} />
+                          )}
+                          <span>{submitting ? 'Creazione stanza…' : 'Avvia Watch Party'}</span>
+                        </button>
+                      </motion.form>
+                    ) : (
+                      <motion.form
+                        key="party-tab-join-classic"
+                        className="partyModalForm"
+                        onSubmit={handleJoin}
+                        initial={{ opacity: 0, x: 10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: 10 }}
+                        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                        <AnimatePresence mode="wait">
+                          {isInviteFlow && inviteLoading && (
+                            <motion.div
+                              key="invite-skel-classic"
+                              className="partyPreviewCard"
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.18 }}
+                            >
+                              <div className="partyPreviewThumb skeleton" />
+                              <div className="partyPreviewMeta" style={{ gap: 6 }}>
+                                <div className="skeleton" style={{ height: 14, width: '68%', borderRadius: 6 }} />
+                                <div className="skeleton" style={{ height: 11, width: '44%', borderRadius: 5 }} />
+                              </div>
+                            </motion.div>
+                          )}
+
+                          {isInviteFlow && !inviteLoading && previewMedia && (
+                            <motion.div
+                              key="invite-ready-classic"
+                              className="partyPreviewCard"
+                              initial={{ opacity: 0, y: 4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                            >
+                              {previewMedia.cover && (
+                                <img src={previewMedia.cover} alt="" className="partyPreviewThumb" />
+                              )}
+                              <div className="partyPreviewMeta">
+                                <div className="partyPreviewTitle">{previewMedia.titleName}</div>
+                                <div className="partyPreviewSub">
+                                  {previewMedia.type === 'tv' && previewMedia.episode
+                                    ? `S${previewMedia.seasonNumber || 1} · Ep. ${previewMedia.episode.number}`
+                                    : previewMedia.year || 'Film'}
+                                  {inviteRoom ? ` · ${inviteRoom.membersCount} online` : ''}
+                                </div>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+
+                        {renderProfileStrip()}
+
+                        {!isInviteFlow && (
+                          <label className="partyField">
+                            <span className="partyFieldLabel">Codice stanza</span>
+                            <input
+                              type="text"
+                              className="partyInput partyCodeInput"
+                              placeholder="Es. HK2AK"
+                              value={joinInput}
+                              onChange={(e) => setJoinInput(e.target.value)}
+                              autoCapitalize="characters"
+                              autoCorrect="off"
+                              spellCheck={false}
+                            />
+                          </label>
+                        )}
+
+                        <AnimatePresence>
+                          {errorMsg && (
+                            <motion.p
+                              key="join-err-classic"
+                              className="partyModalError"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.2 }}
+                            >
+                              {errorMsg}
+                            </motion.p>
+                          )}
+                        </AnimatePresence>
+
+                        <button
+                          type="submit"
+                          className="btnPrimaryWhite partySubmitBtn tapScaleBtn"
+                          disabled={submitting || (isInviteFlow && (inviteLoading || !inviteRoom))}
+                        >
+                          {submitting ? (
+                            <Loader2 size={18} className="spinSlow" />
+                          ) : (
+                            <LogIn size={18} strokeWidth={2.2} />
+                          )}
+                          <span>{submitting ? 'Connessione…' : 'Entra nella stanza'}</span>
+                        </button>
+                      </motion.form>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </motion.div>
         </motion.div>
       )}
     </AnimatePresence>

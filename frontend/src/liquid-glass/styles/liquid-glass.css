@@ -1,0 +1,178 @@
+/* ==========================================================================
+ * Liquid Glass Surface Architecture
+ *
+ * Layer stacking on/inside `.lg-surface`:
+ *   - `.lg-surface` itself hosts `backdrop-filter: var(--lg-backdrop-filter)`
+ *     (hardware-clipped by Chromium to `border-radius` while `overflow: visible`
+ *     keeps outer `box-shadow` completely unclipped, avoiding the CSS Filter
+ *     Effects Level 2 Backdrop Root trap from `isolation: isolate`!)
+ *   - z-index: -1 -> `.lg-surface-layer` (veil fill, tint overlay, inner bevel shadow)
+ *   - z-index: auto -> normal-flow `{children}` (preserves flex/grid directly on surface)
+ *   - z-index:  1 -> `.lg-bloom-layer` (`mix-blend-mode: plus-lighter` pointer bloom)
+ *   - z-index:  2 -> `.lg-rim-svg` (normal-accurate vector SVG specular/ambient rim;
+ *                    CSS `::before` fallback only before ResizeObserver measures size)
+ * ========================================================================== */
+
+.lg-surface {
+  position: relative;
+  box-sizing: border-box;
+  isolation: isolate;
+  border-radius: var(--lg-radius, 24px);
+  box-shadow: var(--lg-outer-shadow, none);
+  background: transparent;
+  backdrop-filter: var(--lg-backdrop-filter, none);
+  -webkit-backdrop-filter: var(--lg-backdrop-filter, none);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lg-surface[data-lg-interactive='true'] {
+  /* Rest at 1.00001 instead of exact 1 so Chromium Viz/Skia stays on a single
+   * backdrop-filter RenderPass raster path instead of snapping ~1-2 device px
+   * when crossing IsIdentityOrIntegerTranslation() at the end of release. */
+  transform: translate3d(var(--lg-tx, 0px), var(--lg-ty, 0px), 0)
+    scale3d(var(--lg-scale-x, 1.00001), var(--lg-scale-y, 1.00001), 1);
+  transform-origin: center center;
+  will-change: transform;
+}
+
+/* Zero-size hidden SVG filter host — NEVER display: none (Chromium ignores it!) */
+.lg-svg-filter-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Translucent material body veil, Kyant0 2-pass hue+normal tint, and inner bevel shadow.
+ * Direct children of `.lg-surface` at z-index: -1 so `mix-blend-mode: hue` blends directly
+ * against `.lg-surface`'s live `backdrop-filter` without an intermediate stacking context. */
+.lg-surface-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--lg-surface-color, transparent);
+}
+
+.lg-tint-hue-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--lg-tint-color, transparent);
+  opacity: var(--lg-tint-hue-opacity, 0);
+  mix-blend-mode: hue;
+}
+
+.lg-tint-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--lg-tint-color, transparent);
+  opacity: var(--lg-tint-opacity, 0);
+  mix-blend-mode: var(--lg-tint-blend, normal);
+}
+
+.lg-inner-shadow-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  box-shadow: var(--lg-inner-shadow, none);
+  opacity: var(--lg-inner-shadow-opacity, 1);
+}
+
+/* Interactive pointer-tracking specular bloom (Kyant0: +0.08 wash + +0.15 radial at 1.5*minDim) */
+.lg-bloom-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  mix-blend-mode: plus-lighter;
+  opacity: var(--lg-bloom-opacity, 0);
+  background:
+    radial-gradient(
+      circle var(--lg-bloom-radius, 72px) at var(--lg-pointer-x, 50%) var(--lg-pointer-y, 50%),
+      var(--lg-bloom-color, rgba(255, 255, 255, 0.15)) 0%,
+      var(--lg-bloom-color, rgba(255, 255, 255, 0.15)) 48%,
+      rgba(255, 255, 255, 0.075) 74%,
+      transparent 100%
+    ),
+    linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08));
+}
+
+/* Normal-accurate inline vector SVG specular/ambient rim highlight */
+.lg-rim-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  mix-blend-mode: var(--lg-rim-blend, plus-lighter);
+  opacity: calc(var(--lg-rim-base-opacity, 1) * var(--lg-rim-alpha-mul, 1));
+}
+
+/* Minimal CSS ::before fallback ONLY before element size is measured (data-lg-svg-rim != 'true') */
+.lg-surface[data-lg-highlight='true']:not([data-lg-svg-rim='true'])::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--lg-rim-width, 0.65px);
+  background: var(--lg-rim-gradient, none);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  mix-blend-mode: var(--lg-rim-blend, plus-lighter);
+  opacity: calc(var(--lg-rim-base-opacity, 1) * var(--lg-rim-alpha-mul, 1));
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lg-surface[data-lg-highlight-style='ambient']:not([data-lg-svg-rim='true'])::before {
+  mix-blend-mode: normal;
+}
+
+/* Reduced transparency accessibility fallback: higher legibility opaque veil */
+@media (prefers-reduced-transparency: reduce) {
+  .lg-surface[data-lg-theme='light'] .lg-surface-layer {
+    background: rgba(248, 250, 252, 0.88);
+  }
+
+  .lg-surface[data-lg-theme='dark'] .lg-surface-layer {
+    background: rgba(24, 24, 30, 0.9);
+  }
+}
+
+/* Reduced motion: disable interactive scale/translation transitions */
+@media (prefers-reduced-motion: reduce) {
+  .lg-surface[data-lg-interactive='true'] {
+    transform: none;
+    will-change: auto;
+  }
+}
