@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "513988084640",
+    "project_id": "luma-7500f",
+    "storage_bucket": "luma-7500f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:513988084640:android:5108eb6c8355e8dcd65ac5",
+        "android_client_info": {
+          "package_name": "com.luma.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDynodJQKEIjeyt4eyBxEHSVZEvzauduqo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

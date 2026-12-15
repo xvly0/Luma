@@ -1,19 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, Users } from 'lucide-react';
+import { Bell, Settings, Users } from 'lucide-react';
 import { VelaLogoMark } from './Icons';
 import { LiquidButton } from '../liquid-glass';
 import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 
 interface TopHeaderProps {
   hidden?: boolean;
+  socialBadgeCount?: number;
   onLogoClick: () => void;
+  onOpenSocial: () => void;
   onOpenWatchParty: () => void;
   onOpenSettings: () => void;
 }
 
 export const TopHeader = React.memo(function TopHeader({
   hidden = false,
+  socialBadgeCount = 0,
   onLogoClick,
+  onOpenSocial,
   onOpenWatchParty,
   onOpenSettings,
 }: TopHeaderProps) {
@@ -50,6 +54,30 @@ export const TopHeader = React.memo(function TopHeader({
       <div className="topHeaderRight">
         {lg.enabled ? (
           <>
+            <span className="headerNotifBtnWrap">
+              <LiquidButton
+                shape="circle"
+                size="sm"
+                variant={scrolled ? 'regular' : 'clear'}
+                theme="dark"
+                blur={scrolled ? lg.blur : Math.min(2, lg.blur)}
+                refractionHeight={10}
+                refractionAmount={Math.min(22, lg.refraction)}
+                surfaceColor={lg.controlSurface}
+                chromaticAberration={lg.chromatic ? 0.45 : 0}
+                className="lumaHeaderGlassBtn"
+                aria-label="Amici e notifiche"
+                title="Amici e notifiche"
+                onClick={onOpenSocial}
+                icon={<Bell size={17.5} strokeWidth={1.95} />}
+              />
+              {socialBadgeCount > 0 && (
+                <span className="headerNotifBadge" aria-label={`${socialBadgeCount} notifiche`}>
+                  {socialBadgeCount > 9 ? '9+' : socialBadgeCount}
+                </span>
+              )}
+            </span>
+
             <LiquidButton
               shape="circle"
               size="sm"
@@ -86,6 +114,23 @@ export const TopHeader = React.memo(function TopHeader({
           </>
         ) : (
           <>
+            <span className="headerNotifBtnWrap">
+              <button
+                type="button"
+                className="headerSettingsBtn tapScaleBtn"
+                aria-label="Amici e notifiche"
+                title="Amici e notifiche"
+                onClick={onOpenSocial}
+              >
+                <Bell size={17.5} strokeWidth={1.95} />
+              </button>
+              {socialBadgeCount > 0 && (
+                <span className="headerNotifBadge" aria-label={`${socialBadgeCount} notifiche`}>
+                  {socialBadgeCount > 9 ? '9+' : socialBadgeCount}
+                </span>
+              )}
+            </span>
+
             <button
               type="button"
               className="headerSettingsBtn tapScaleBtn"

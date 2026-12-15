@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion } from 'framer-motion';
-import { Crown, Loader2, LogIn, Pencil, User, Users, X } from 'lucide-react';
+import { Check, Crown, Loader2, LogIn, Pencil, User, Users, X } from 'lucide-react';
 import {
   createWatchPartyRoom,
   extractRoomCode,
@@ -15,9 +15,11 @@ import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
 import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
 import type {
   PlaybackRequest,
+  WatchPartyMedia,
   WatchPartyRoomSnapshot,
   WatchPartySession,
 } from '../types';
+import type { SocialFriend } from '../utils/social';
 
 interface WatchPartyModalProps {
   open: boolean;
@@ -27,6 +29,12 @@ interface WatchPartyModalProps {
   profileNameColor?: string;
   profileAvatar: string;
   defaultAllowAllControls?: boolean;
+  friends?: SocialFriend[];
+  onInviteFriends?: (
+    friendIds: string[],
+    roomCode: string,
+    media: WatchPartyMedia
+  ) => Promise<void> | void;
   onOpenProfileSettings: () => void;
   onClose: () => void;
   onStartParty: (playback: PlaybackRequest, session: WatchPartySession) => void;
@@ -42,6 +50,8 @@ export function WatchPartyModal({
   profileNameColor = '',
   profileAvatar,
   defaultAllowAllControls = false,
+  friends = [],
+  onInviteFriends,
   onOpenProfileSettings,
   onClose,
   onStartParty,
@@ -56,6 +66,7 @@ export function WatchPartyModal({
   const [joinInput, setJoinInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [selectedFriendIds, setSelectedFriendIds] = useState<string[]>([]);
 
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteRoom, setInviteRoom] = useState<{
@@ -77,6 +88,7 @@ export function WatchPartyModal({
       setAllowAllControls(defaultAllowAllControls);
       setErrorMsg('');
       setSubmitting(false);
+      setSelectedFriendIds([]);
       setJoinInput(inviteCode ? extractRoomCode(inviteCode) : '');
       if (!inviteCode) setInviteRoom(null);
     }
@@ -195,12 +207,19 @@ export function WatchPartyModal({
     setSubmitting(true);
     setErrorMsg('');
     try {
+      const mediaPayload = toPartyMedia(targetRequest);
       const created = await createWatchPartyRoom({
-        media: toPartyMedia(targetRequest),
+        media: mediaPayload,
         hostId: peerId,
         allowAllControls,
         initialPosition: targetRequest.resumeAt || 0,
       });
+
+      if (selectedFriendIds.length > 0 && onInviteFriends) {
+        Promise.resolve(onInviteFriends(selectedFriendIds, created.code, mediaPayload)).catch(
+          () => {}
+        );
+      }
 
       onStartParty(targetRequest, {
         code: created.code,
@@ -268,6 +287,44 @@ export function WatchPartyModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const toggleInviteFriend = (uid: string) => {
+    setSelectedFriendIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const renderFriendInvitePicker = () => {
+    if (!friends.length || !onInviteFriends) return null;
+    const sorted = [...friends].sort((a, b) => {
+      if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return (
+      <div className="partyField">
+        <span className="partyFieldLabel">
+          Invita amici{selectedFriendIds.length > 0 ? ` (${selectedFriendIds.length})` : ''}
+        </span>
+        <div className="partyFriendChipStrip">
+          {sorted.map((f) => {
+            const picked = selectedFriendIds.includes(f.userId);
+            return (
+              <button
+                key={f.userId}
+                type="button"
+                className={`partyFriendChip tapScaleBtn${picked ? ' isSelected' : ''}`}
+                onClick={() => toggleInviteFriend(f.userId)}
+              >
+                <span className={`partyFriendDot${f.online ? ' isOnline' : ''}`} aria-hidden="true" />
+                <span className="partyFriendChipName">{f.name}</span>
+                {picked && <Check size={12.5} strokeWidth={2.6} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   const renderProfileStrip = () => (
@@ -493,6 +550,8 @@ export function WatchPartyModal({
                       </button>
                     </div>
                   </div>
+
+                  {renderFriendInvitePicker()}
 
                   <AnimatePresence>
                     {errorMsg && (
@@ -876,6 +935,8 @@ export function WatchPartyModal({
                             </button>
                           </div>
                         </div>
+
+                        {renderFriendInvitePicker()}
 
                         <AnimatePresence>
                           {errorMsg && (

@@ -1,5 +1,6 @@
 package com.vela.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Intent
@@ -39,6 +40,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import com.cineapp.services.DomainResolver
+import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONObject
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
@@ -55,6 +58,14 @@ class MainActivity : AppCompatActivity() {
     private var isCustomFullscreen = false
     @Volatile
     private var preferredFullscreenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    @Volatile
+    private var pendingSocialActionJson: String = ""
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val js = "window.dispatchEvent(new CustomEvent('luma-notif-permission',{detail:${if (granted) "true" else "false"}}));"
+            webView.post { webView.evaluateJavascript(js, null) }
+        }
 
     private val filePickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -289,13 +300,78 @@ class MainActivity : AppCompatActivity() {
         )
 
         webView.loadUrl(buildInitialUrl(intent))
+        captureSocialIntent(intent, dispatchNow = false)
+
+        LumaNotifications.ensureChannel(this)
+        LumaNotifications.onNewTokenCallback = { tok ->
+            dispatchFcmTokenToWeb(tok)
+        }
+        try {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { tok ->
+                if (!tok.isNullOrBlank()) {
+                    LumaNotifications.saveToken(applicationContext, tok)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !LumaNotifications.hasPermission(this)) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LumaNotifications.isAppInForeground = true
+    }
+
+    override fun onPause() {
+        LumaNotifications.isAppInForeground = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        captureSocialIntent(intent, dispatchNow = true)
         val party = extractPartyCodeFromIntent(intent)
         if (!party.isNullOrBlank()) {
             webView.loadUrl("${LumaApiInterceptor.APP_ORIGIN}/?party=$party")
+        }
+    }
+
+    private fun dispatchFcmTokenToWeb(token: String) {
+        if (token.isBlank()) return
+        val quoted = JSONObject.quote(token)
+        val js = "window.dispatchEvent(new CustomEvent('luma-fcm-token',{detail:$quoted}));"
+        webView.post {
+            try {
+                webView.evaluateJavascript(js, null)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun captureSocialIntent(intent: Intent?, dispatchNow: Boolean) {
+        if (intent == null) return
+        val kind = intent.getStringExtra(LumaNotifications.EXTRA_KIND).orEmpty()
+        val roomCode = intent.getStringExtra(LumaNotifications.EXTRA_ROOM_CODE).orEmpty()
+        if (kind.isBlank() && roomCode.isBlank()) return
+        intent.removeExtra(LumaNotifications.EXTRA_KIND)
+        intent.removeExtra(LumaNotifications.EXTRA_ROOM_CODE)
+        val payload = JSONObject().apply {
+            put("kind", kind)
+            put("roomCode", roomCode)
+        }.toString()
+        if (dispatchNow) {
+            val js = "window.dispatchEvent(new CustomEvent('luma-native-action',{detail:$payload}));"
+            webView.post {
+                try {
+                    webView.evaluateJavascript(js, null)
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            pendingSocialActionJson = payload
         }
     }
 
@@ -353,6 +429,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        LumaNotifications.onNewTokenCallback = null
+        LumaNotifications.isAppInForeground = false
         webView.destroy()
         super.onDestroy()
     }
@@ -428,6 +506,36 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        @JavascriptInterface
+        fun getFcmToken(): String {
+            return LumaNotifications.getSavedToken(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun hasNotificationPermission(): Boolean {
+            return LumaNotifications.hasPermission(applicationContext)
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+            if (LumaNotifications.hasPermission(applicationContext)) return true
+            runOnUiThread {
+                try {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } catch (_: Exception) {
+                }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun consumePendingAction(): String {
+            val out = pendingSocialActionJson
+            pendingSocialActionJson = ""
+            return out
         }
 
         @JavascriptInterface

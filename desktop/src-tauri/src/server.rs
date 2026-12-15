@@ -1,5 +1,8 @@
 use crate::catalog_service::CatalogService;
 use crate::domain_resolver::{DomainResolver, USER_AGENT};
+use crate::download_manager::{
+    DownloadListResponse, DownloadStartParams, DownloadStartResponse, OfflineDownloadManager,
+};
 use crate::models::{ErrorResponse, HealthResponse};
 use crate::stream_resolver::StreamResolver;
 use crate::updater::DesktopUpdater;
@@ -444,11 +447,145 @@ impl Default for DesktopThemePayload {
 static DESKTOP_THEME_CALLBACK: OnceLock<Box<dyn Fn(DesktopThemePayload) + Send + Sync>> =
     OnceLock::new();
 
+static DESKTOP_WINDOW_ACTION_CALLBACK: OnceLock<Box<dyn Fn(String) + Send + Sync>> =
+    OnceLock::new();
+
 pub fn set_desktop_theme_callback<F>(cb: F)
 where
     F: Fn(DesktopThemePayload) + Send + Sync + 'static,
 {
     let _ = DESKTOP_THEME_CALLBACK.set(Box::new(cb));
+}
+
+pub fn set_desktop_window_action_callback<F>(cb: F)
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
+    let _ = DESKTOP_WINDOW_ACTION_CALLBACK.set(Box::new(cb));
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadStartQuery {
+    title_id: i32,
+    slug: Option<String>,
+    title_name: Option<String>,
+    #[serde(rename = "type")]
+    media_type: Option<String>,
+    cover: Option<String>,
+    year: Option<String>,
+    season_number: Option<i32>,
+    episode_id: Option<i32>,
+    episode_number: Option<i32>,
+    episode_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadKeyQuery {
+    key: Option<String>,
+    title_id: Option<i32>,
+}
+
+async fn downloads_list_handler() -> impl IntoResponse {
+    let items = OfflineDownloadManager::global().list();
+    (StatusCode::OK, Json(DownloadListResponse { items })).into_response()
+}
+
+async fn downloads_start_handler(
+    headers: HeaderMap,
+    Query(q): Query<DownloadStartQuery>,
+) -> impl IntoResponse {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let item = OfflineDownloadManager::global().start(DownloadStartParams {
+        title_id: q.title_id,
+        slug: q.slug.unwrap_or_default(),
+        title_name: q.title_name.unwrap_or_default(),
+        media_type: q.media_type.unwrap_or_else(|| "movie".to_string()),
+        cover: q.cover.unwrap_or_default(),
+        year: q.year.unwrap_or_default(),
+        season_number: q.season_number,
+        episode_id: q.episode_id,
+        episode_number: q.episode_number,
+        episode_name: q.episode_name.unwrap_or_default(),
+    });
+    (StatusCode::OK, Json(DownloadStartResponse { ok: true, item })).into_response()
+}
+
+async fn downloads_cancel_handler(
+    headers: HeaderMap,
+    Query(q): Query<DownloadKeyQuery>,
+) -> impl IntoResponse {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(k) = q.key.as_deref() {
+        OfflineDownloadManager::global().cancel(k);
+    }
+    let items = OfflineDownloadManager::global().list();
+    (StatusCode::OK, Json(DownloadListResponse { items })).into_response()
+}
+
+async fn downloads_delete_handler(
+    headers: HeaderMap,
+    Query(q): Query<DownloadKeyQuery>,
+) -> impl IntoResponse {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    OfflineDownloadManager::global().delete(q.key.as_deref(), q.title_id);
+    let items = OfflineDownloadManager::global().list();
+    (StatusCode::OK, Json(DownloadListResponse { items })).into_response()
+}
+
+async fn downloads_media_handler(Path((key, filename)): Path<(String, String)>) -> impl IntoResponse {
+    let Some(path) = OfflineDownloadManager::global().get_media_file(&key, &filename) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(bytes) = fs::read(&path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let lower = filename.to_ascii_lowercase();
+    let mime = if lower.ends_with(".m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else if lower.ends_with(".ts") {
+        "video/mp2t"
+    } else if lower.ends_with(".mp4") || lower.ends_with(".m4s") {
+        "video/mp4"
+    } else if lower.ends_with(".vtt") {
+        "text/vtt; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn post_desktop_focus_handler(headers: HeaderMap) -> StatusCode {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    if let Some(cb) = DESKTOP_WINDOW_ACTION_CALLBACK.get() {
+        cb("focus".to_string());
+    }
+    StatusCode::NO_CONTENT
+}
+
+async fn post_desktop_attention_handler(headers: HeaderMap) -> StatusCode {
+    if !check_local_origin(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
+    if let Some(cb) = DESKTOP_WINDOW_ACTION_CALLBACK.get() {
+        cb("attention".to_string());
+    }
+    StatusCode::NO_CONTENT
 }
 
 fn desktop_theme_file_path() -> PathBuf {
@@ -602,6 +739,16 @@ pub fn build_router() -> Router {
                 .delete(delete_sync_key_handler),
         )
         .route("/api/desktop/theme", post(post_desktop_theme_handler))
+        .route("/api/desktop/focus", post(post_desktop_focus_handler))
+        .route("/api/desktop/attention", post(post_desktop_attention_handler))
+        .route("/api/downloads", get(downloads_list_handler))
+        .route("/api/downloads/start", post(downloads_start_handler))
+        .route("/api/downloads/cancel", post(downloads_cancel_handler))
+        .route("/api/downloads/delete", post(downloads_delete_handler))
+        .route(
+            "/api/downloads/media/{key}/{filename}",
+            get(downloads_media_handler),
+        )
         .fallback(static_handler)
         .layer(cors)
 }

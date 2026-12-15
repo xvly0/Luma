@@ -20,6 +20,9 @@ import { isEpisodeCompleted } from '../storage';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
 import { LiquidButton, LiquidGlassSurface } from '../liquid-glass';
 import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
+import { useDownloads } from './DownloadsContext';
+import { DownloadRingIcon } from './DownloadRingIcon';
+import { formatDownloadBytes, makeDownloadKey, type DownloadStatus } from '../utils/downloads';
 import { makeLongPressProps } from '../utils/longPress';
 import type {
   EpisodeItem,
@@ -83,6 +86,7 @@ export function TitleDetailPage({
   onSelectGenre,
 }: TitleDetailPageProps) {
   const lg = useMobileLiquidGlass();
+  const downloads = useDownloads();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const tabsBarRef = useRef<HTMLDivElement>(null);
   const plotTextRef = useRef<HTMLParagraphElement>(null);
@@ -94,7 +98,10 @@ export function TitleDetailPage({
   const isPlayerOpenRef = useRef(isBlocked);
   const toastTimerRef = useRef<number | null>(null);
   const previewStopTimerRef = useRef<number | null>(null);
+  const confirmDeleteTimerRef = useRef<number | null>(null);
   isPlayerOpenRef.current = isBlocked;
+
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   const [scrolledBar, setScrolledBar] = useState(false);
   const [detail, setDetail] = useState<TitleDetail | null>(null);
@@ -131,6 +138,7 @@ export function TitleDetailPage({
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (previewStopTimerRef.current) window.clearTimeout(previewStopTimerRef.current);
+      if (confirmDeleteTimerRef.current) window.clearTimeout(confirmDeleteTimerRef.current);
     };
   }, []);
 
@@ -638,6 +646,207 @@ export function TitleDetailPage({
 
   const totalSeasonMins = episodes.reduce((acc, e) => acc + (e.duration || 0), 0);
 
+  const armConfirmDelete = (key: string, label: string) => {
+    setConfirmDeleteKey(key);
+    showToast(label);
+    if (confirmDeleteTimerRef.current) window.clearTimeout(confirmDeleteTimerRef.current);
+    confirmDeleteTimerRef.current = window.setTimeout(() => {
+      setConfirmDeleteKey((cur) => (cur === key ? null : cur));
+    }, 3500);
+  };
+
+  const movieDl = shown.type !== 'tv' ? downloads.getItem(shown.id, null) : undefined;
+  const seasonDlItems =
+    shown.type === 'tv' ? episodes.map((ep) => downloads.getItem(shown.id, ep.id)) : [];
+  const seasonCompletedCount = seasonDlItems.filter((d) => d?.status === 'completed').length;
+  const seasonActiveItems = seasonDlItems.filter(
+    (d): d is NonNullable<typeof d> =>
+      Boolean(d && (d.status === 'queued' || d.status === 'resolving' || d.status === 'downloading'))
+  );
+  const seasonErrorCount = seasonDlItems.filter((d) => d?.status === 'error').length;
+  const seasonTotalEps = episodes.length;
+  const seasonAllCompleted = seasonTotalEps > 0 && seasonCompletedCount === seasonTotalEps;
+  const seasonAnyActive = seasonActiveItems.length > 0;
+  const seasonOverallProgress =
+    seasonTotalEps > 0
+      ? seasonDlItems.reduce(
+          (sum, d) => sum + (d?.status === 'completed' ? 100 : (d?.progress ?? 0)),
+          0
+        ) / seasonTotalEps
+      : 0;
+  const seasonTotalBytes = seasonDlItems.reduce((sum, d) => sum + (d?.bytesDownloaded ?? 0), 0);
+  const hasMultiSeasons = (detail?.seasons.length ?? 0) > 1;
+  const seriesConfirmKey = `series_${shown.id}_s${activeSeason}`;
+
+  const primaryDlStatus: DownloadStatus | 'idle' =
+    shown.type !== 'tv'
+      ? (movieDl?.status ?? 'idle')
+      : seasonAnyActive
+        ? seasonActiveItems.some((d) => d.status === 'downloading')
+          ? 'downloading'
+          : 'resolving'
+        : seasonAllCompleted
+          ? 'completed'
+          : seasonErrorCount > 0 && seasonCompletedCount === 0
+            ? 'error'
+            : 'idle';
+
+  const primaryDlProgress =
+    shown.type !== 'tv' ? (movieDl?.progress ?? 0) : seasonOverallProgress;
+
+  const primaryDlLabel = (() => {
+    if (shown.type !== 'tv') {
+      if (!movieDl) return 'Scarica';
+      const sz = formatDownloadBytes(movieDl.bytesDownloaded);
+      if (movieDl.status === 'queued') return 'In coda…';
+      if (movieDl.status === 'resolving') return 'Preparazione…';
+      if (movieDl.status === 'downloading') {
+        return `Download · ${Math.round(movieDl.progress)}%${sz ? ` (${sz})` : ''}`;
+      }
+      if (movieDl.status === 'completed') {
+        return confirmDeleteKey === movieDl.key
+          ? 'Tocca di nuovo per eliminare'
+          : `Scaricato${sz ? ` · ${sz}` : ''}`;
+      }
+      return 'Errore download · Riprova';
+    }
+    if (seasonAnyActive) {
+      return `${seasonCompletedCount}/${seasonTotalEps} · ${Math.round(seasonOverallProgress)}%`;
+    }
+    if (seasonAllCompleted) {
+      const sz = formatDownloadBytes(seasonTotalBytes);
+      return confirmDeleteKey === seriesConfirmKey
+        ? 'Elimina?'
+        : `Scaricata${sz ? ` · ${sz}` : ''}`;
+    }
+    if (seasonErrorCount > 0 && seasonCompletedCount === 0) {
+      return 'Riprova';
+    }
+    if (seasonCompletedCount > 0 && seasonTotalEps > 0) {
+      return `Scarica (${seasonCompletedCount}/${seasonTotalEps})`;
+    }
+    return 'Scarica stagione';
+  })();
+
+  const handlePrimaryDownloadClick = async () => {
+    if (shown.type !== 'tv') {
+      if (
+        movieDl &&
+        (movieDl.status === 'queued' ||
+          movieDl.status === 'resolving' ||
+          movieDl.status === 'downloading')
+      ) {
+        await downloads.cancelDownload(movieDl.key);
+        showToast('Download annullato');
+        return;
+      }
+      if (movieDl && movieDl.status === 'completed') {
+        if (confirmDeleteKey === movieDl.key) {
+          setConfirmDeleteKey(null);
+          await downloads.deleteDownload(movieDl.key);
+          showToast('Download eliminato');
+        } else {
+          armConfirmDelete(movieDl.key, 'Tocca di nuovo per eliminare il download');
+        }
+        return;
+      }
+      await downloads.startDownload({
+        titleId: shown.id,
+        slug: shown.slug,
+        titleName: shown.name,
+        type: 'movie',
+        cover: shown.cover || shown.poster || shown.backdrop || '',
+        year: shown.year || '',
+      });
+      showToast('Download avviato');
+      return;
+    }
+
+    if (episodes.length === 0) return;
+    if (seasonAnyActive) {
+      await Promise.all(seasonActiveItems.map((d) => downloads.cancelDownload(d.key)));
+      showToast('Download stagione annullati');
+      return;
+    }
+    if (seasonAllCompleted) {
+      if (confirmDeleteKey === seriesConfirmKey) {
+        setConfirmDeleteKey(null);
+        await Promise.all(
+          episodes.map((ep) => downloads.deleteDownload(makeDownloadKey(shown.id, ep.id)))
+        );
+        showToast('Download stagione eliminati');
+      } else {
+        armConfirmDelete(
+          seriesConfirmKey,
+          'Tocca di nuovo per eliminare i download della stagione'
+        );
+      }
+      return;
+    }
+    const toQueue = episodes.filter((ep) => {
+      const existing = downloads.getItem(shown.id, ep.id);
+      return (
+        !existing ||
+        existing.status === 'error'
+      );
+    });
+    if (toQueue.length === 0) return;
+    for (const ep of toQueue) {
+      await downloads.startDownload({
+        titleId: shown.id,
+        slug: shown.slug,
+        titleName: shown.name,
+        type: 'tv',
+        cover: ep.cover || shown.cover || shown.poster || shown.backdrop || '',
+        year: shown.year || '',
+        seasonNumber: activeSeason,
+        episodeId: ep.id,
+        episodeNumber: ep.number,
+        episodeName: ep.name,
+      });
+    }
+    showToast(
+      `Download avviato per ${toQueue.length} ${toQueue.length === 1 ? 'episodio' : 'episodi'}`
+    );
+  };
+
+  const handleEpisodeDownloadClick = async (ep: EpisodeItem) => {
+    const existing = downloads.getItem(shown.id, ep.id);
+    if (
+      existing &&
+      (existing.status === 'queued' ||
+        existing.status === 'resolving' ||
+        existing.status === 'downloading')
+    ) {
+      await downloads.cancelDownload(existing.key);
+      showToast(`Download S${activeSeason} E${ep.number} annullato`);
+      return;
+    }
+    if (existing && existing.status === 'completed') {
+      if (confirmDeleteKey === existing.key) {
+        setConfirmDeleteKey(null);
+        await downloads.deleteDownload(existing.key);
+        showToast(`Download S${activeSeason} E${ep.number} eliminato`);
+      } else {
+        armConfirmDelete(existing.key, 'Tocca di nuovo per eliminare il download');
+      }
+      return;
+    }
+    await downloads.startDownload({
+      titleId: shown.id,
+      slug: shown.slug,
+      titleName: shown.name,
+      type: 'tv',
+      cover: ep.cover || shown.cover || shown.poster || shown.backdrop || '',
+      year: shown.year || '',
+      seasonNumber: activeSeason,
+      episodeId: ep.id,
+      episodeNumber: ep.number,
+      episodeName: ep.name,
+    });
+    showToast(`Download S${activeSeason} E${ep.number} avviato`);
+  };
+
   const hasEpisodesTab = Boolean(detail && detail.type === 'tv' && detail.seasons.length > 0);
   const hasRelatedTab = Boolean(detail && detail.related.length > 0);
   const availableTabs: Array<{ id: DetailSectionTab; label: string }> = detail
@@ -1003,6 +1212,51 @@ export function TitleDetailPage({
                         <span>{primaryBtnText}</span>
                       </LiquidButton>
 
+                      {shown.type !== 'tv' && (
+                        <LiquidButton
+                          variant={primaryDlStatus === 'completed' ? 'tinted' : 'regular'}
+                          tint={primaryDlStatus === 'completed' ? 'rgba(16, 185, 129, 0.24)' : undefined}
+                          theme="dark"
+                          shape="rounded-rect"
+                          cornerRadius={20}
+                          size="lg"
+                          blur={0}
+                          refractionHeight={0}
+                          refractionAmount={0}
+                          vibrancy={false}
+                          surfaceColor={
+                            primaryDlStatus === 'completed'
+                              ? 'rgba(16, 185, 129, 0.14)'
+                              : `rgba(255, 255, 255, ${Math.max(0.08, lg.surfaceOpacity * 0.85).toFixed(3)})`
+                          }
+                          highlight={{
+                            style: 'default',
+                            width: 0.6,
+                            blurRadius: 0.25,
+                            alpha: primaryDlStatus === 'completed' ? 0.34 : 0.28,
+                            angle: 45,
+                            falloff: 1.2,
+                          }}
+                          disableSvgFilter
+                          interactive={false}
+                          interactiveHighlight={false}
+                          className={`lumaDetailPartyBtn lumaDetailDlBtn${
+                            primaryDlStatus === 'completed' ? ' isCompleted' : ''
+                          }`}
+                          onClick={handlePrimaryDownloadClick}
+                          aria-label={primaryDlLabel}
+                          title={primaryDlLabel}
+                          icon={
+                            <DownloadRingIcon
+                              status={primaryDlStatus}
+                              progress={primaryDlProgress}
+                              size={22}
+                              hideIdleRing
+                            />
+                          }
+                        />
+                      )}
+
                       {onOpenWatchParty && (
                         <LiquidButton
                           variant="regular"
@@ -1037,6 +1291,25 @@ export function TitleDetailPage({
                         <PlaySolidIcon size={21} />
                         <span>{primaryBtnText}</span>
                       </button>
+
+                      {shown.type !== 'tv' && (
+                        <button
+                          type="button"
+                          className={`detailPartyBtn detailDownloadIconBtn${
+                            primaryDlStatus === 'completed' ? ' isCompleted' : ''
+                          }`}
+                          onClick={handlePrimaryDownloadClick}
+                          aria-label={primaryDlLabel}
+                          title={primaryDlLabel}
+                        >
+                          <DownloadRingIcon
+                            status={primaryDlStatus}
+                            progress={primaryDlProgress}
+                            size={22}
+                            hideIdleRing
+                          />
+                        </button>
+                      )}
 
                       {onOpenWatchParty && (
                         <button
@@ -1587,18 +1860,38 @@ export function TitleDetailPage({
                                 transition={{ duration: 0.18 }}
                               />
                             ) : (
-                              <motion.span
+                              <motion.div
                                 key={`season-meta-${activeSeason}`}
-                                className="detailSectionCount"
+                                className="detailSeasonMetaBar"
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
                                 exit={{ opacity: 0, transition: { duration: 0.12 } }}
-                                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                               >
-                                {`${episodes.length} ${episodes.length === 1 ? 'episodio' : 'episodi'}${
-                                  totalSeasonMins > 0 ? ` · ${formatDuration(totalSeasonMins)}` : ''
-                                }`}
-                              </motion.span>
+                                <span className="detailSectionCount">
+                                  {`${episodes.length} ${episodes.length === 1 ? 'episodio' : 'episodi'}${
+                                    totalSeasonMins > 0 ? ` · ${formatDuration(totalSeasonMins)}` : ''
+                                  }`}
+                                </span>
+                                {episodes.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className={`detailSeasonDownloadBtn${
+                                      primaryDlStatus === 'completed' ? ' isCompleted' : ''
+                                    }${seasonAnyActive ? ' isActive' : ''}`}
+                                    onClick={handlePrimaryDownloadClick}
+                                  >
+                                    {primaryDlStatus !== 'idle' && (
+                                      <DownloadRingIcon
+                                        status={primaryDlStatus}
+                                        progress={primaryDlProgress}
+                                        size={18}
+                                      />
+                                    )}
+                                    <span>{primaryDlLabel}</span>
+                                  </button>
+                                )}
+                              </motion.div>
                             )}
                           </AnimatePresence>
                         </div>
@@ -1676,61 +1969,132 @@ export function TitleDetailPage({
                                       : 0
                                   : 0;
 
+                                const epDl = downloads.getItem(detail.id, ep.id);
+                                const epDlStatus: DownloadStatus | 'idle' = epDl?.status ?? 'idle';
+                                const epDlBusy =
+                                  epDlStatus === 'queued' ||
+                                  epDlStatus === 'resolving' ||
+                                  epDlStatus === 'downloading';
+                                const epDlSize =
+                                  epDl && epDl.bytesDownloaded > 0
+                                    ? formatDownloadBytes(epDl.bytesDownloaded)
+                                    : '';
+                                const epDlConfirm = Boolean(epDl && confirmDeleteKey === epDl.key);
+
                                 return (
-                                  <button
-                                    key={ep.id}
-                                    type="button"
-                                    className={`episodeRow tapScaleBtn${isCurrentEp ? ' isWatching' : ''}`}
-                                    onClick={() => handlePlayEpisode(ep)}
-                                  >
-                                    <div className="episodeThumb">
-                                      {(ep.cover || detail.cover) && (
-                                        <img
-                                          src={ep.cover || detail.cover}
-                                          alt={ep.name}
-                                          loading="lazy"
-                                          decoding="async"
-                                        />
-                                      )}
-                                      <div className="episodePlayBadge">
-                                        <span className="episodePlayCircle">
-                                          <PlaySolidIcon size={15} />
-                                        </span>
-                                      </div>
-                                      {epPct > 0 && (
-                                        <div className="mediaProgressTrack">
-                                          <div
-                                            className="mediaProgressFill"
-                                            style={{ width: `${epPct}%` }}
+                                  <div key={ep.id} className="episodeRowWrap">
+                                    <button
+                                      type="button"
+                                      className={`episodeRow tapScaleBtn${isCurrentEp ? ' isWatching' : ''}`}
+                                      onClick={() => handlePlayEpisode(ep)}
+                                    >
+                                      <div className="episodeThumb">
+                                        {(ep.cover || detail.cover) && (
+                                          <img
+                                            src={ep.cover || detail.cover}
+                                            alt={ep.name}
+                                            loading="lazy"
+                                            decoding="async"
                                           />
+                                        )}
+                                        <div className="episodePlayBadge">
+                                          <span className="episodePlayCircle">
+                                            <PlaySolidIcon size={15} />
+                                          </span>
                                         </div>
-                                      )}
-                                    </div>
-                                    <div className="episodeInfo">
-                                      <div className="episodeTitle">
-                                        {ep.number}. {ep.name}
+                                        {epPct > 0 && (
+                                          <div className="mediaProgressTrack">
+                                            <div
+                                              className="mediaProgressFill"
+                                              style={{ width: `${epPct}%` }}
+                                            />
+                                          </div>
+                                        )}
                                       </div>
-                                      {(ep.duration > 0 || isCurrentEp || isEpCompleted) && (
-                                        <div className="episodeMetaLine">
-                                          {ep.duration > 0 && (
-                                            <span>{formatDuration(ep.duration)}</span>
-                                          )}
-                                          {ep.duration > 0 && (isCurrentEp || isEpCompleted) && (
-                                            <span className="episodeMetaDot" aria-hidden="true">
-                                              ·
-                                            </span>
-                                          )}
-                                          {isCurrentEp && (
-                                            <span className="episodeInProgressTag">In corso</span>
-                                          )}
-                                          {!isCurrentEp && isEpCompleted && (
-                                            <span className="episodeCompletedTag">Visto</span>
-                                          )}
+                                      <div className="episodeInfo">
+                                        <div className="episodeTitle">
+                                          {ep.number}. {ep.name}
                                         </div>
-                                      )}
-                                      {ep.plot && <p className="episodePlot">{ep.plot}</p>}
-                                    </div>
-                                  </button>
+                                        {(ep.duration > 0 ||
+                                          isCurrentEp ||
+                                          isEpCompleted ||
+                                          epDlBusy ||
+                                          epDlStatus === 'completed') && (
+                                          <div className="episodeMetaLine">
+                                            {ep.duration > 0 && (
+                                              <span>{formatDuration(ep.duration)}</span>
+                                            )}
+                                            {ep.duration > 0 && (isCurrentEp || isEpCompleted) && (
+                                              <span className="episodeMetaDot" aria-hidden="true">
+                                                ·
+                                              </span>
+                                            )}
+                                            {isCurrentEp && (
+                                              <span className="episodeInProgressTag">In corso</span>
+                                            )}
+                                            {!isCurrentEp && isEpCompleted && (
+                                              <span className="episodeCompletedTag">Visto</span>
+                                            )}
+                                            {(epDlBusy || epDlStatus === 'completed') && (
+                                              <>
+                                                {(ep.duration > 0 || isCurrentEp || isEpCompleted) && (
+                                                  <span className="episodeMetaDot" aria-hidden="true">
+                                                    ·
+                                                  </span>
+                                                )}
+                                                {epDlStatus === 'completed' ? (
+                                                  <span className="episodeOfflineTag">
+                                                    {epDlConfirm
+                                                      ? 'Tocca per eliminare'
+                                                      : `Offline${epDlSize ? ` · ${epDlSize}` : ''}`}
+                                                  </span>
+                                                ) : epDlStatus === 'downloading' ? (
+                                                  <span className="episodeDownloadingTag">
+                                                    {Math.round(epDl?.progress ?? 0)}%
+                                                  </span>
+                                                ) : (
+                                                  <span className="episodeDownloadingTag">
+                                                    {epDlStatus === 'queued' ? 'In coda' : 'Prep…'}
+                                                  </span>
+                                                )}
+                                              </>
+                                            )}
+                                          </div>
+                                        )}
+                                        {ep.plot && <p className="episodePlot">{ep.plot}</p>}
+                                      </div>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`episodeDlBtn${
+                                        epDlStatus === 'completed' ? ' isCompleted' : ''
+                                      }${epDlBusy ? ' isBusy' : ''}`}
+                                      aria-label={
+                                        epDlStatus === 'completed'
+                                          ? `Elimina download episodio ${ep.number}`
+                                          : epDlBusy
+                                            ? `Annulla download episodio ${ep.number}`
+                                            : `Scarica episodio ${ep.number}`
+                                      }
+                                      title={
+                                        epDlStatus === 'completed'
+                                          ? 'Scaricato (tocca 2 volte per eliminare)'
+                                          : epDlBusy
+                                            ? 'Annulla download'
+                                            : 'Scarica episodio'
+                                      }
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleEpisodeDownloadClick(ep);
+                                      }}
+                                    >
+                                      <DownloadRingIcon
+                                        status={epDlStatus}
+                                        progress={epDl?.progress ?? 0}
+                                        size={26}
+                                      />
+                                    </button>
+                                  </div>
                                 );
                               })}
                             </motion.div>

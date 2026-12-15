@@ -16,6 +16,33 @@ import { UpdateModal } from './components/UpdateModal';
 import { VideoPlayerDialog } from './components/VideoPlayerDialog';
 import { WatchPartyModal } from './components/WatchPartyModal';
 import { MobileLiquidGlassProvider } from './components/MobileLiquidGlassContext';
+import { DownloadsProvider } from './components/DownloadsContext';
+import type { DownloadItem } from './utils/downloads';
+import { FriendsDrawer } from './components/FriendsDrawer';
+import {
+  SocialInviteBanner,
+  type LiveSocialBannerItem,
+} from './components/SocialInviteBanner';
+import {
+  buildSocialWsUrl,
+  consumeAndroidPendingAction,
+  dismissSocialInvite,
+  fetchSocialState,
+  fireDesktopNotification,
+  getAndroidFcmToken,
+  registerPushToken,
+  registerSocialProfile,
+  removeFriend,
+  resolveSocialIdentity,
+  respondFriendRequest,
+  sendFriendRequest,
+  sendWatchPartyInvites,
+  type NativeSocialAction,
+  type SocialFriend,
+  type SocialFriendRequest,
+  type SocialIdentity,
+  type SocialInvite,
+} from './utils/social';
 import {
   dismissUpdate,
   fetchUpdateStatus,
@@ -1025,6 +1052,340 @@ export default function App() {
     switchTab('home');
   }, [switchTab]);
 
+  // ==================== FRIENDS, INVITES & NOTIFICATIONS ====================
+  const [socialDrawerOpen, setSocialDrawerOpen] = useState(false);
+  const [socialDrawerTab, setSocialDrawerTab] = useState<'notifications' | 'friends'>('notifications');
+  const [socialIdentity, setSocialIdentity] = useState<SocialIdentity | null>(null);
+  const [socialFriendCode, setSocialFriendCode] = useState('');
+  const [socialFriends, setSocialFriends] = useState<SocialFriend[]>([]);
+  const [socialRequests, setSocialRequests] = useState<SocialFriendRequest[]>([]);
+  const [socialInvites, setSocialInvites] = useState<SocialInvite[]>([]);
+  const [socialLoading, setSocialLoading] = useState(false);
+  const [liveSocialBanner, setLiveSocialBanner] = useState<LiveSocialBannerItem | null>(null);
+  const socialBannerTimerRef = useRef<number | null>(null);
+  const socialIdentityRef = useRef<SocialIdentity | null>(null);
+  socialIdentityRef.current = socialIdentity;
+
+  const showLiveSocialBanner = useCallback((item: LiveSocialBannerItem) => {
+    if (socialBannerTimerRef.current) window.clearTimeout(socialBannerTimerRef.current);
+    setLiveSocialBanner(item);
+    socialBannerTimerRef.current = window.setTimeout(() => {
+      socialBannerTimerRef.current = null;
+      setLiveSocialBanner(null);
+    }, 9000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (socialBannerTimerRef.current) window.clearTimeout(socialBannerTimerRef.current);
+    };
+  }, []);
+
+  const refreshSocialState = useCallback(async (idOverride?: SocialIdentity | null) => {
+    const id = idOverride ?? socialIdentityRef.current;
+    if (!id) return;
+    try {
+      const snap = await fetchSocialState(id);
+      if (snap.friendCode) setSocialFriendCode(snap.friendCode);
+      setSocialFriends(snap.friends);
+      setSocialRequests(snap.requests);
+      setSocialInvites(snap.invites);
+    } catch {
+    }
+  }, []);
+
+  // Resolve social identity & register profile (automatically shares identity across Cloud Sync devices)
+  useEffect(() => {
+    let cancelled = false;
+    setSocialLoading(true);
+    resolveSocialIdentity()
+      .then(async (id) => {
+        if (cancelled) return;
+        setSocialIdentity(id);
+        const snap = await registerSocialProfile(id, {
+          name: settings.profileName,
+          avatar: settings.profileAvatar,
+          color: settings.profileNameColor,
+        });
+        if (cancelled) return;
+        setSocialFriendCode(snap.friendCode);
+        setSocialFriends(snap.friends);
+        setSocialRequests(snap.requests);
+        setSocialInvites(snap.invites);
+        const fcmTok = getAndroidFcmToken();
+        if (fcmTok) {
+          registerPushToken(id, fcmTok, 'android');
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setSocialLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    syncLinked,
+    settings.profileName,
+    settings.profileAvatar,
+    settings.profileNameColor,
+  ]);
+
+  // Listen for refreshed Android FCM tokens
+  useEffect(() => {
+    const onFcmToken = (e: Event) => {
+      const tok = String((e as CustomEvent<string>).detail || '');
+      const id = socialIdentityRef.current;
+      if (tok && id) {
+        registerPushToken(id, tok, 'android');
+      }
+    };
+    window.addEventListener('luma-fcm-token', onFcmToken);
+    return () => window.removeEventListener('luma-fcm-token', onFcmToken);
+  }, []);
+
+  // Handle native Android notification taps (cold start + warm resume)
+  const handleNativeSocialAction = useCallback((action: NativeSocialAction | null) => {
+    if (!action) return;
+    if (action.roomCode && action.roomCode.length >= 4) {
+      setSocialDrawerOpen(false);
+      setPartyModalTarget(null);
+      setPartyJoinOpen(false);
+      setPartyInviteCode(action.roomCode);
+      return;
+    }
+    if (action.kind === 'friend_request' || action.kind === 'friend_accepted') {
+      setSocialDrawerTab(action.kind === 'friend_request' ? 'notifications' : 'friends');
+      setSocialDrawerOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const pending = consumeAndroidPendingAction();
+    if (pending) {
+      handleNativeSocialAction(pending);
+    }
+    const onNativeAction = (e: Event) => {
+      const detail = (e as CustomEvent<NativeSocialAction>).detail;
+      handleNativeSocialAction(detail || null);
+    };
+    window.addEventListener('luma-native-action', onNativeAction);
+    return () => window.removeEventListener('luma-native-action', onNativeAction);
+  }, [handleNativeSocialAction]);
+
+  // Live hibernatable WebSocket for real-time invites, friend requests & online presence
+  useEffect(() => {
+    if (!socialIdentity) return;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let pingTimer: number | null = null;
+    let reconnectTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(buildSocialWsUrl(socialIdentity));
+      } catch {
+        return;
+      }
+
+      ws.onopen = () => {
+        attempt = 0;
+        if (pingTimer) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send('ping');
+            } catch {
+            }
+          }
+        }, 30_000);
+      };
+
+      ws.onmessage = (ev) => {
+        if (typeof ev.data !== 'string' || ev.data === 'pong') return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(ev.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.type === 'social_ready') {
+          if (typeof msg.friendCode === 'string' && msg.friendCode) {
+            setSocialFriendCode(msg.friendCode);
+          }
+          if (Array.isArray(msg.requests)) setSocialRequests(msg.requests as SocialFriendRequest[]);
+          if (Array.isArray(msg.invites)) setSocialInvites(msg.invites as SocialInvite[]);
+          refreshSocialState(socialIdentity);
+          return;
+        }
+        if (msg.type === 'social_invite' && msg.invite) {
+          const inv = msg.invite as SocialInvite;
+          setSocialInvites((prev) => [
+            inv,
+            ...prev.filter((x) => x.id !== inv.id && !(x.fromId === inv.fromId && x.roomCode === inv.roomCode)),
+          ]);
+          const mediaTitle = inv.media?.titleName || `Stanza ${inv.roomCode}`;
+          const epSuffix =
+            inv.media?.type === 'tv' && inv.media.episode
+              ? ` · S${inv.media.seasonNumber || 1} E${inv.media.episode.number}`
+              : '';
+          showLiveSocialBanner({
+            id: inv.id,
+            kind: 'invite',
+            title: `${inv.fromName} ti invita al Watch Party`,
+            body: `${mediaTitle}${epSuffix}`,
+            cover: inv.media?.cover,
+            invite: inv,
+          });
+          fireDesktopNotification(
+            `Watch Party · ${inv.fromName}`,
+            `Ti invita a guardare ${mediaTitle}${epSuffix}`,
+            () => {
+              setPartyModalTarget(null);
+              setPartyJoinOpen(false);
+              setPartyInviteCode(inv.roomCode);
+            }
+          );
+          return;
+        }
+        if (msg.type === 'social_friend_request' && msg.request) {
+          const req = msg.request as SocialFriendRequest;
+          setSocialRequests((prev) => [req, ...prev.filter((r) => r.userId !== req.userId)]);
+          showLiveSocialBanner({
+            id: `req-${req.userId}-${req.createdAt}`,
+            kind: 'friend_request',
+            title: 'Nuova richiesta di amicizia',
+            body: `${req.name} vuole aggiungerti agli amici`,
+          });
+          fireDesktopNotification(
+            'Richiesta di amicizia',
+            `${req.name} vuole aggiungerti agli amici su Luma`,
+            () => {
+              setSocialDrawerTab('notifications');
+              setSocialDrawerOpen(true);
+            }
+          );
+          return;
+        }
+        if (msg.type === 'social_friend_accepted' && msg.friend) {
+          const f = msg.friend as SocialFriend;
+          refreshSocialState(socialIdentity);
+          if (msg.notify) {
+            showLiveSocialBanner({
+              id: `acc-${f.userId}-${Date.now()}`,
+              kind: 'friend_accepted',
+              title: 'Richiesta accettata',
+              body: `${f.name} ora è nei tuoi amici`,
+            });
+          }
+          return;
+        }
+        if (msg.type === 'social_state_changed') {
+          refreshSocialState(socialIdentity);
+        }
+      };
+
+      ws.onclose = () => {
+        if (pingTimer) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (closed) return;
+        const delay = Math.min(30_000, 2000 * Math.pow(1.6, Math.min(attempt, 6)));
+        attempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+
+      ws.onerror = () => {
+        try {
+          ws?.close();
+        } catch {
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (pingTimer) window.clearInterval(pingTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      try {
+        ws?.close(1000, 'unmount');
+      } catch {
+      }
+    };
+  }, [socialIdentity, refreshSocialState, showLiveSocialBanner]);
+
+  const handleSendSocialFriendRequest = useCallback(
+    async (code: string) => {
+      const id = socialIdentityRef.current;
+      if (!id) throw new Error('Profilo non ancora pronto, riprova tra un attimo');
+      const res = await sendFriendRequest(id, code);
+      await refreshSocialState(id);
+      return res;
+    },
+    [refreshSocialState]
+  );
+
+  const handleRespondSocialRequest = useCallback(
+    async (fromId: string, action: 'accept' | 'decline') => {
+      const id = socialIdentityRef.current;
+      if (!id) return;
+      await respondFriendRequest(id, fromId, action);
+      await refreshSocialState(id);
+    },
+    [refreshSocialState]
+  );
+
+  const handleRemoveSocialFriend = useCallback(
+    async (friendId: string) => {
+      const id = socialIdentityRef.current;
+      if (!id) return;
+      await removeFriend(id, friendId);
+      await refreshSocialState(id);
+    },
+    [refreshSocialState]
+  );
+
+  const handleSendSocialInvites = useCallback(
+    async (friendIds: string[], roomCode: string, media: import('./types').WatchPartyMedia) => {
+      const id = socialIdentityRef.current;
+      if (!id || !friendIds.length) return;
+      await sendWatchPartyInvites(id, { friendIds, roomCode, media });
+    },
+    []
+  );
+
+  const handleAcceptSocialInvite = useCallback((invite: SocialInvite) => {
+    setSocialDrawerOpen(false);
+    setLiveSocialBanner(null);
+    const id = socialIdentityRef.current;
+    if (id) {
+      dismissSocialInvite(id, { inviteId: invite.id });
+    }
+    setSocialInvites((prev) => prev.filter((x) => x.id !== invite.id));
+    setPartyModalTarget(null);
+    setPartyJoinOpen(false);
+    setPartyInviteCode(invite.roomCode);
+  }, []);
+
+  const handleDismissSocialInvite = useCallback((inviteId: string) => {
+    setSocialInvites((prev) => prev.filter((x) => x.id !== inviteId));
+    const id = socialIdentityRef.current;
+    if (id) dismissSocialInvite(id, { inviteId });
+  }, []);
+
+  const handleClearAllSocialInvites = useCallback(() => {
+    setSocialInvites([]);
+    const id = socialIdentityRef.current;
+    if (id) dismissSocialInvite(id, { clearAll: true });
+  }, []);
+
+  const socialUnreadCount =
+    socialInvites.length + socialRequests.filter((r) => r.direction === 'incoming').length;
+
   const panelClass = (tab: NavTab) => {
     if (activeTab === tab) {
       return `tabPanel isActive${transitionTick > 0 ? ` enter-${navDir}` : ''}`;
@@ -1042,16 +1403,60 @@ export default function App() {
     return undefined;
   };
 
+  const handlePlayOfflineDownload = useCallback(
+    (dl: DownloadItem) => {
+      const saved = getProgressForTitle(dl.titleId, continueList);
+      const isSameEp =
+        dl.type === 'tv' && dl.episodeId && saved?.episodeId === dl.episodeId;
+      const resumeAt =
+        dl.type === 'movie'
+          ? saved && saved.currentTime > 5 && saved.currentTime < saved.duration - 25
+            ? saved.currentTime
+            : 0
+          : isSameEp && saved && saved.currentTime > 5 && saved.currentTime < saved.duration - 25
+            ? saved.currentTime
+            : 0;
+      startPlayback({
+        titleId: dl.titleId,
+        slug: dl.slug,
+        titleName: dl.titleName,
+        type: dl.type,
+        cover: dl.cover,
+        year: dl.year,
+        seasonNumber: dl.seasonNumber ?? undefined,
+        episode:
+          dl.type === 'tv' && dl.episodeId
+            ? {
+                id: dl.episodeId,
+                number: dl.episodeNumber || 1,
+                name: dl.episodeName || `Episodio ${dl.episodeNumber || 1}`,
+                plot: '',
+                duration: 0,
+                cover: dl.cover,
+              }
+            : undefined,
+        resumeAt,
+      });
+    },
+    [continueList, startPlayback]
+  );
+
   const chromeHidden = activeDetail !== null || playbackReq !== null || settingsOpen;
   const pagePushed = activeDetail !== null || settingsOpen;
 
   return (
     <MotionConfig reducedMotion={settings.reducedMotion ? 'always' : 'user'}>
       <MobileLiquidGlassProvider settings={settings}>
+      <DownloadsProvider>
       <div className="appShell">
         <TopHeader
           hidden={chromeHidden}
+          socialBadgeCount={socialUnreadCount}
           onLogoClick={handleLogoClick}
+          onOpenSocial={() => {
+            setSocialDrawerTab(socialUnreadCount > 0 ? 'notifications' : 'friends');
+            setSocialDrawerOpen(true);
+          }}
           onOpenWatchParty={() => {
             setPartyModalTarget(null);
             setPartyInviteCode(null);
@@ -1261,6 +1666,7 @@ export default function App() {
               onRemoveContinue={handleRemoveContinue}
               onRemoveSaved={handleToggleSave}
               onRemoveFavorite={handleToggleFavorite}
+              onPlayOffline={handlePlayOfflineDownload}
             />
           </main>
         )}
@@ -1411,6 +1817,8 @@ export default function App() {
           profileNameColor={settings.profileNameColor}
           profileAvatar={settings.profileAvatar}
           defaultAllowAllControls={settings.partyDefaultAllowAll}
+          friends={socialFriends}
+          onInviteFriends={handleSendSocialInvites}
           onOpenProfileSettings={() => {
             setPartyModalTarget(null);
             setPartyInviteCode(null);
@@ -1448,6 +1856,8 @@ export default function App() {
           profileName={settings.profileName}
           profileNameColor={settings.profileNameColor}
           profileAvatar={settings.profileAvatar}
+          friends={socialFriends}
+          onInviteFriends={handleSendSocialInvites}
           onClose={handleClosePlayer}
           onLeaveParty={() => setPartySession(null)}
           onStartParty={handleStartWatchParty}
@@ -1455,7 +1865,40 @@ export default function App() {
           onSaveProgress={handleSaveProgress}
           onChangeRequest={(next) => setPlaybackReq(next)}
         />
+
+        <FriendsDrawer
+          open={socialDrawerOpen}
+          initialTab={socialDrawerTab}
+          friendCode={socialFriendCode}
+          friends={socialFriends}
+          requests={socialRequests}
+          invites={socialInvites}
+          loading={socialLoading}
+          onClose={() => setSocialDrawerOpen(false)}
+          onRefresh={refreshSocialState}
+          onSendFriendRequest={handleSendSocialFriendRequest}
+          onRespondRequest={handleRespondSocialRequest}
+          onRemoveFriend={handleRemoveSocialFriend}
+          onAcceptInvite={handleAcceptSocialInvite}
+          onDismissInvite={handleDismissSocialInvite}
+          onClearAllInvites={handleClearAllSocialInvites}
+        />
+
+        <SocialInviteBanner
+          banner={liveSocialBanner}
+          onAction={(item) => {
+            setLiveSocialBanner(null);
+            if (item.kind === 'invite' && item.invite) {
+              handleAcceptSocialInvite(item.invite);
+            } else {
+              setSocialDrawerTab(item.kind === 'friend_request' ? 'notifications' : 'friends');
+              setSocialDrawerOpen(true);
+            }
+          }}
+          onDismiss={() => setLiveSocialBanner(null)}
+        />
       </div>
+      </DownloadsProvider>
       </MobileLiquidGlassProvider>
     </MotionConfig>
   );

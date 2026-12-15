@@ -174,7 +174,67 @@ object LumaApiInterceptor {
             return okJson(json.encodeToString(updater.status()))
         }
 
+        // ==================== OFFLINE DOWNLOADS API ====================
+        if (path == "/api/downloads" && method == "GET") {
+            return okJson(json.encodeToString(DownloadListResponse(OfflineDownloadManager.list(appContext))))
+        }
+        if (path == "/api/downloads/start" && method == "POST") {
+            val titleId = url.getQueryParameter("titleId")?.toIntOrNull()
+                ?: return jsonResponse(400, "Bad Request", json.encodeToString(ErrorResponse("titleId non valido")))
+            val item = OfflineDownloadManager.start(
+                context = appContext,
+                titleId = titleId,
+                slug = url.getQueryParameter("slug").orEmpty(),
+                titleName = url.getQueryParameter("titleName").orEmpty(),
+                type = url.getQueryParameter("type") ?: "movie",
+                cover = url.getQueryParameter("cover").orEmpty(),
+                year = url.getQueryParameter("year").orEmpty(),
+                seasonNumber = url.getQueryParameter("seasonNumber")?.toIntOrNull(),
+                episodeId = url.getQueryParameter("episodeId")?.toIntOrNull(),
+                episodeNumber = url.getQueryParameter("episodeNumber")?.toIntOrNull(),
+                episodeName = url.getQueryParameter("episodeName").orEmpty()
+            )
+            return okJson(json.encodeToString(DownloadStartResponse(ok = true, item = item)))
+        }
+        if (path == "/api/downloads/cancel" && method == "POST") {
+            val key = url.getQueryParameter("key").orEmpty()
+            OfflineDownloadManager.cancel(appContext, key)
+            return okJson(json.encodeToString(DownloadListResponse(OfflineDownloadManager.list(appContext))))
+        }
+        if (path == "/api/downloads/delete" && method == "POST") {
+            val key = url.getQueryParameter("key")
+            val titleId = url.getQueryParameter("titleId")?.toIntOrNull()
+            OfflineDownloadManager.delete(appContext, key, titleId)
+            return okJson(json.encodeToString(DownloadListResponse(OfflineDownloadManager.list(appContext))))
+        }
+
         val segments = path.trimStart('/').split('/')
+        // /api/downloads/media/{key}/{filename}
+        if (segments.size == 5 && segments[0] == "api" && segments[1] == "downloads" && segments[2] == "media") {
+            val f = OfflineDownloadManager.getMediaFile(appContext, segments[3], segments[4])
+                ?: return jsonResponse(404, "Not Found", json.encodeToString(ErrorResponse("File offline non trovato")))
+            val lower = f.name.lowercase()
+            val mime = when {
+                lower.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+                lower.endsWith(".ts") -> "video/mp2t"
+                lower.endsWith(".mp4") || lower.endsWith(".m4s") -> "video/mp4"
+                lower.endsWith(".vtt") -> "text/vtt"
+                else -> "application/octet-stream"
+            }
+            val headers = mapOf(
+                "Cache-Control" to "no-store",
+                "Access-Control-Allow-Origin" to "*",
+                "Content-Length" to f.length().toString()
+            )
+            return WebResourceResponse(
+                mime,
+                if (mime.startsWith("text/") || mime.contains("mpegurl")) "utf-8" else null,
+                200,
+                "OK",
+                headers,
+                f.inputStream()
+            )
+        }
         // ["api", "title", "{id}", ... ]
         if (segments.size >= 3 && segments[0] == "api" && segments[1] == "title") {
             val id = segments[2].toIntOrNull()

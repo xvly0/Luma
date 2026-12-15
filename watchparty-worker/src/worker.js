@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { handleSocialDoFetch, handleSocialWorkerRoute, initSocialTables } from "./social.js";
 
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PEER_COLORS = [
@@ -168,6 +169,7 @@ export class WatchPartyRoom extends DurableObject {
           attempts INTEGER NOT NULL
         );
       `);
+      initSocialTables(this.ctx.storage.sql);
       // Safe migrations for any already-initialized DO SQLite tables
       try {
         this.ctx.storage.sql.exec("ALTER TABLE chat_messages ADD COLUMN reply_json TEXT");
@@ -331,7 +333,7 @@ export class WatchPartyRoom extends DurableObject {
     const map = new Map();
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment();
-      if (!att || !att.peerId || att.kind === "sync") continue;
+      if (!att || !att.peerId || att.kind === "sync" || att.kind === "social") continue;
       map.set(att.peerId, {
         peerId: att.peerId,
         name: att.name,
@@ -369,7 +371,7 @@ export class WatchPartyRoom extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === excludeWs) continue;
       const att = ws.deserializeAttachment();
-      if (att && att.kind !== "sync" && att.peerId === peerId) {
+      if (att && att.kind !== "sync" && att.kind !== "social" && att.peerId === peerId) {
         return true;
       }
     }
@@ -409,7 +411,7 @@ export class WatchPartyRoom extends DurableObject {
     for (const client of this.ctx.getWebSockets()) {
       if (client === excludeWs) continue;
       const att = client.deserializeAttachment();
-      if (att && att.kind === "sync") continue;
+      if (att && (att.kind === "sync" || att.kind === "social")) continue;
       try {
         client.send(encoded);
       } catch {
@@ -504,7 +506,10 @@ export class WatchPartyRoom extends DurableObject {
 
     const hasPartySockets = this.ctx
       .getWebSockets()
-      .some((w) => w.deserializeAttachment()?.kind !== "sync");
+      .some((w) => {
+        const k = w.deserializeAttachment()?.kind;
+        return k !== "sync" && k !== "social";
+      });
     const hasPending =
       this.ctx.storage.sql.exec("SELECT 1 FROM pending_disconnects LIMIT 1").toArray().length > 0;
 
@@ -928,6 +933,9 @@ export class WatchPartyRoom extends DurableObject {
       return new Response(null, { status: 101, webSocket: client });
     }
 
+    const socialResp = await handleSocialDoFetch(this.ctx, this.env, request, url, origin);
+    if (socialResp) return socialResp;
+
     return new Response("Not found", { status: 404 });
   }
 
@@ -946,7 +954,7 @@ export class WatchPartyRoom extends DurableObject {
     }
 
     const att = ws.deserializeAttachment();
-    if (!att || !att.peerId) return;
+    if (!att || !att.peerId || att.kind === "sync" || att.kind === "social") return;
 
     const room = this.getRoomRow();
     if (!room) return;
@@ -1226,7 +1234,7 @@ export class WatchPartyRoom extends DurableObject {
     this._handledSockets.add(ws);
 
     const att = ws.deserializeAttachment();
-    if (!att || !att.peerId || att.kind === "sync") return;
+    if (!att || !att.peerId || att.kind === "sync" || att.kind === "social") return;
 
     // If the same peer already opened a replacement socket, ignore this stale close
     if (this.hasActiveSocketForPeer(att.peerId, ws)) return;
@@ -1470,6 +1478,9 @@ export default {
       forwardUrl.search = url.search;
       return stub.fetch(new Request(forwardUrl.toString(), request));
     }
+
+    const socialRouteResp = await handleSocialWorkerRoute(request, env, url, origin);
+    if (socialRouteResp) return socialRouteResp;
 
     return jsonResponse({ error: "Not found" }, 404, origin);
   },

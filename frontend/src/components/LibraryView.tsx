@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bookmark, Heart, X } from 'lucide-react';
+import { Bookmark, Heart, Trash2, X } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
+import { useDownloads } from './DownloadsContext';
+import { DownloadRingIcon } from './DownloadRingIcon';
+import { formatDownloadBytes, type DownloadItem } from '../utils/downloads';
 import { makeLongPressProps } from '../utils/longPress';
 import type { MediaFilter, MediaItem, WatchProgressItem } from '../types';
 
@@ -17,6 +20,7 @@ interface LibraryViewProps {
   onRemoveContinue: (id: number) => void;
   onRemoveSaved: (item: MediaItem) => void;
   onRemoveFavorite: (item: MediaItem) => void;
+  onPlayOffline?: (item: DownloadItem) => void;
 }
 
 const FILTERS: { id: MediaFilter; label: string }[] = [
@@ -37,8 +41,18 @@ export const LibraryView = React.memo(function LibraryView({
   onRemoveContinue,
   onRemoveSaved,
   onRemoveFavorite,
+  onPlayOffline,
 }: LibraryViewProps) {
   const [filter, setFilter] = useState<MediaFilter>('all');
+  const downloads = useDownloads();
+
+  const filteredDownloads = useMemo(
+    () =>
+      filter === 'all'
+        ? downloads.items
+        : downloads.items.filter((i) => i.type === filter),
+    [downloads.items, filter]
+  );
 
   const filteredContinue = useMemo(
     () => (filter === 'all' ? continueList : continueList.filter((i) => i.type === filter)),
@@ -56,9 +70,15 @@ export const LibraryView = React.memo(function LibraryView({
   );
 
   const isCompletelyEmpty =
-    myList.length === 0 && continueList.length === 0 && favorites.length === 0;
+    myList.length === 0 &&
+    continueList.length === 0 &&
+    favorites.length === 0 &&
+    downloads.items.length === 0;
   const isFilteredEmpty =
-    filteredList.length === 0 && filteredContinue.length === 0 && filteredFavorites.length === 0;
+    filteredList.length === 0 &&
+    filteredContinue.length === 0 &&
+    filteredFavorites.length === 0 &&
+    filteredDownloads.length === 0;
   const activeFilterIdx = Math.max(0, FILTERS.findIndex((f) => f.id === filter));
 
   return (
@@ -127,6 +147,104 @@ export const LibraryView = React.memo(function LibraryView({
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             style={{ display: 'flex', flexDirection: 'column', gap: 34 }}
           >
+          <AnimatePresence initial={false}>
+            {filteredDownloads.length > 0 && (
+              <motion.section
+                key="lib-sec-downloads"
+                className="libraryDownloadsSection"
+                initial={false}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
+                transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <div className="libraryDownloadsHeader">
+                  <h2 className="rowTitle">Download offline</h2>
+                  <span className="libraryDownloadsCount">
+                    {filteredDownloads.length}
+                  </span>
+                </div>
+                <div className="libraryDownloadsList">
+                  {filteredDownloads.map((dl) => {
+                    const isBusy =
+                      dl.status === 'queued' ||
+                      dl.status === 'resolving' ||
+                      dl.status === 'downloading';
+                    const sizeStr = formatDownloadBytes(dl.bytesDownloaded);
+                    const subText =
+                      dl.type === 'tv' && dl.seasonNumber && dl.episodeNumber
+                        ? `S${dl.seasonNumber} E${dl.episodeNumber}${dl.episodeName ? ` · ${dl.episodeName}` : ''}`
+                        : dl.year || 'Film';
+                    return (
+                      <div key={dl.key} className="libraryDownloadRow">
+                        <button
+                          type="button"
+                          className="libraryDownloadMain tapScaleBtn"
+                          disabled={dl.status !== 'completed'}
+                          onClick={() => {
+                            if (dl.status === 'completed' && onPlayOffline) {
+                              onPlayOffline(dl);
+                            }
+                          }}
+                        >
+                          <div className="libraryDownloadThumb">
+                            {dl.cover && (
+                              <img src={dl.cover} alt={dl.titleName} loading="lazy" decoding="async" />
+                            )}
+                            {dl.status === 'completed' && (
+                              <span className="libraryDownloadPlayBadge" aria-hidden="true">
+                                <PlaySolidIcon size={13} />
+                              </span>
+                            )}
+                          </div>
+                          <div className="libraryDownloadMeta">
+                            <div className="libraryDownloadTitle">{dl.titleName}</div>
+                            <div className="libraryDownloadSub">{subText}</div>
+                            <div className="libraryDownloadState">
+                              {dl.status === 'completed' ? (
+                                <span className="libraryDownloadDone">
+                                  Pronto offline{sizeStr ? ` · ${sizeStr}` : ''}
+                                </span>
+                              ) : dl.status === 'downloading' ? (
+                                <span className="libraryDownloadActive">
+                                  Download {Math.round(dl.progress)}%
+                                  {sizeStr ? ` · ${sizeStr}` : ''}
+                                </span>
+                              ) : dl.status === 'error' ? (
+                                <span className="libraryDownloadError">Errore download</span>
+                              ) : (
+                                <span className="libraryDownloadActive">
+                                  {dl.status === 'queued' ? 'In coda…' : 'Preparazione…'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="libraryDownloadActionBtn tapScaleBtn"
+                          aria-label={isBusy ? 'Annulla download' : 'Elimina download'}
+                          onClick={() => {
+                            if (isBusy) {
+                              downloads.cancelDownload(dl.key);
+                            } else {
+                              downloads.deleteDownload(dl.key);
+                            }
+                          }}
+                        >
+                          {isBusy ? (
+                            <DownloadRingIcon status={dl.status} progress={dl.progress} size={30} />
+                          ) : (
+                            <Trash2 size={16} strokeWidth={2} />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
           <AnimatePresence initial={false}>
             {filteredContinue.length > 0 && (
               <motion.section

@@ -9067,3 +9067,1124 @@ dialog.playerDialog {
     color: #ffffff;
   }
 }
+
+/* ==========================================================================
+ * Friends, Watch Party 1-Tap Invites & Notifications Drawer ("Cassetto")
+ * ========================================================================== */
+
+.headerNotifBtnWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.headerNotifBadge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: var(--accent-red);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(9, 10, 14, 0.9);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.socialSheetOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.socialSheetPanel {
+  position: relative;
+  z-index: 1;
+  width: min(460px, 100vw);
+  height: min(500px, 74vh);
+  max-height: min(82vh, 660px);
+  border-radius: 30px 30px 0 0;
+  background: rgba(13, 15, 22, 0.96);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 -22px 64px rgba(0, 0, 0, 0.68);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.socialSheetPanel.isLiquidGlass {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.lumaSocialSheetSurface {
+  width: 100%;
+  height: min(500px, 74vh);
+  max-height: min(82vh, 660px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.socialSheetInner {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 18px calc(var(--safe-bottom) + 18px);
+}
+
+.socialSheetDragHeader {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.socialSheetDragHeader:active {
+  cursor: grabbing;
+}
+
+.socialSheetGrabZone {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 10px 0 8px;
+}
+
+.socialSheetGrabBar {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.socialSheetTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 12px;
+}
+
+.socialSheetHeading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.socialSheetTopRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.socialSheetTitle {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+
+.socialCodeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: rgba(245, 246, 250, 0.86);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.socialCodeChip.isCopied {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+}
+
+.socialCodeChip.isLoading {
+  opacity: 0.5;
+}
+
+.socialSheetCloseBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(245, 246, 250, 0.82);
+  flex-shrink: 0;
+}
+
+.socialSheetSwitch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  margin-bottom: 12px;
+}
+
+.socialSwitchSlider {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transform: translate3d(calc(var(--seg-idx, 0) * 100%), 0, 0);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.socialSwitchTab {
+  position: relative;
+  z-index: 1;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(245, 246, 250, 0.6);
+  transition: color 200ms ease;
+}
+
+.socialSwitchTab.isActive {
+  color: #ffffff;
+}
+
+.socialSwitchPill {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-red);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.socialSwitchMeta {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(245, 246, 250, 0.56);
+}
+
+.socialPermRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.socialSheetScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.socialSheetScroll::-webkit-scrollbar {
+  display: none;
+}
+
+.socialSheetPane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 6px;
+}
+
+.socialGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.socialGroupBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.socialGroupTitle {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(245, 246, 250, 0.48);
+}
+
+.socialClearLink {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(245, 246, 250, 0.62);
+}
+
+.socialList {
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.socialNotifRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 12px;
+}
+
+.socialNotifRow + .socialNotifRow {
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.socialNotifRow.isMuted {
+  opacity: 0.72;
+}
+
+.socialNotifPoster,
+.socialNotifPosterFallback {
+  width: 40px;
+  height: 54px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.socialNotifCopy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.socialNotifMain {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.socialNotifSub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: rgba(245, 246, 250, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.socialNotifSub.isFriendStatus {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: rgba(245, 246, 250, 0.44);
+}
+
+.socialNotifSub.isOnline,
+.socialNotifSub.isFriendStatus.isOnline {
+  font-weight: 600;
+  color: #34d399;
+}
+
+.socialNotifWho {
+  font-weight: 600;
+  color: rgba(245, 246, 250, 0.88);
+}
+
+.socialNotifRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.socialEnterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--accent-red);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.socialAcceptPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  color: #6ee7b7;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.socialMiniIconBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(245, 246, 250, 0.65);
+}
+
+.socialRemoveChip {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: rgba(245, 246, 250, 0.46);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.socialRemoveChip.isConfirm {
+  background: rgba(244, 63, 94, 0.22);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+.socialAddBar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 6px 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.socialAddBarIcon {
+  color: rgba(245, 246, 250, 0.5);
+  flex-shrink: 0;
+}
+
+.socialAddBarInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.socialAddBarInput::placeholder {
+  color: rgba(245, 246, 250, 0.42);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.socialAddBarSubmit {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-red);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+  transition: opacity 0.18s ease;
+}
+
+.socialAddBarSubmit:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.socialToastWrap {
+  overflow: hidden;
+}
+
+.socialToastLine {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+.socialToastLine.ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.socialToastLine.err {
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
+.socialAvatarWrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.socialAvatarWrap.isSm {
+  width: 32px;
+  height: 32px;
+}
+
+.socialAvatarImg {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.socialAvatarFallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.socialOnlineDot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.5);
+  border: 2px solid #0e1017;
+}
+
+.socialOnlineDot.isOnline {
+  background: #34d399;
+}
+
+.socialZeroState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 36px 20px 28px;
+}
+
+.socialZeroIcon {
+  color: rgba(245, 246, 250, 0.34);
+  margin-bottom: 4px;
+}
+
+.socialZeroTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: rgba(245, 246, 250, 0.88);
+}
+
+.socialZeroSub {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(245, 246, 250, 0.5);
+  max-width: 260px;
+}
+
+.socialZeroBtn {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* WatchPartyModal & Player 1-Tap Friend Invite Chips */
+.partyFriendChipStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.partyFriendChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(245, 246, 250, 0.88);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.partyFriendChip.isSelected {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #a7f3d0;
+}
+
+.partyFriendDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.55);
+  flex-shrink: 0;
+}
+
+.partyFriendDot.isOnline {
+  background: #34d399;
+}
+
+.partyFriendChipName {
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.partyDrawerInviteBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Live In-App Floating Notification Banner */
+.socialBannerWrap {
+  position: fixed;
+  top: calc(var(--safe-top) + 12px);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  z-index: 320;
+  width: min(400px, calc(100vw - 24px));
+  pointer-events: auto;
+}
+
+.socialJoinGlassBtn .lgc-btn-icon > svg,
+.socialAddGlassBtn .lgc-btn-icon > svg {
+  width: auto;
+  height: auto;
+}
+
+.socialBannerGlass {
+  width: 100%;
+  padding: 10px 12px;
+}
+
+.socialBannerClassic {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 20px;
+  background: rgba(18, 20, 28, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+.socialBannerRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.socialBannerThumb {
+  width: 36px;
+  height: 46px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.socialBannerIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.socialBannerCopy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.socialBannerTitle {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.socialBannerBody {
+  font-size: 11.5px;
+  color: rgba(245, 246, 250, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.socialBannerCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--accent-red);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.socialBannerClose {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(245, 246, 250, 0.64);
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   Netflix-Style Offline Downloads & Circular Progress Rings
+   ============================================================================ */
+
+.dlRingWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.dlRingWrap.isCompleted {
+  color: #34d399;
+}
+
+.dlRingWrap.isError {
+  color: #f87171;
+}
+
+.dlRingSvg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+
+.dlRingIndet {
+  animation: dlRingSpin 1.05s linear infinite;
+  transform-origin: center;
+}
+
+.dlRingCenterIcon {
+  position: relative;
+  z-index: 1;
+  display: block;
+}
+
+@keyframes dlRingSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.detailDownloadIconBtn {
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+
+.detailDownloadIconBtn.isCompleted {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.34);
+}
+
+.lumaDetailDlBtn .lgc-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Inline "Scarica stagione" action opposite episode count in .detailSeasonMetaRow */
+.detailSeasonMetaBar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.detailSeasonDownloadBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  transition: color 180ms ease, opacity 160ms ease;
+}
+
+.detailSeasonDownloadBtn:active {
+  opacity: 0.72;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .detailSeasonDownloadBtn:hover {
+    color: #ffffff;
+  }
+}
+
+.detailSeasonDownloadBtn.isCompleted {
+  color: #6ee7b7;
+}
+
+.detailSeasonDownloadBtn.isActive {
+  color: #ffffff;
+}
+
+/* Per-episode card wrapper with sleek top-right circular download button */
+.episodeRowWrap {
+  position: relative;
+  width: 100%;
+}
+
+.episodeRowWrap > .episodeRow {
+  width: 100%;
+}
+
+.episodeRowWrap .episodeTitle {
+  padding-right: 36px;
+}
+
+.episodeDlBtn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.84);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  transition: color 180ms ease, opacity 160ms ease;
+}
+
+.episodeDlBtn:active {
+  opacity: 0.68;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .episodeDlBtn:hover {
+    color: #ffffff;
+  }
+}
+
+.episodeDlBtn.isCompleted {
+  color: #34d399;
+}
+
+.episodeDlBtn.isBusy {
+  color: #ffffff;
+}
+
+.episodeOfflineTag {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.episodeDownloadingTag {
+  color: var(--accent-red);
+  font-weight: 600;
+}
+
+/* Player Offline pill badge */
+.playerTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.playerOfflineBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+/* Library Offline Downloads section */
+.libraryDownloadsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.libraryDownloadsHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.libraryDownloadsCount {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.libraryDownloadsList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+.libraryDownloadRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 8px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.libraryDownloadMain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  color: inherit;
+}
+
+.libraryDownloadMain:disabled {
+  cursor: default;
+}
+
+.libraryDownloadThumb {
+  position: relative;
+  width: 78px;
+  height: 46px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.libraryDownloadThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.libraryDownloadPlayBadge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.34);
+  color: #ffffff;
+}
+
+.libraryDownloadMeta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.libraryDownloadTitle {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.libraryDownloadSub {
+  font-size: 11.5px;
+  color: rgba(245, 246, 250, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.libraryDownloadState {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.libraryDownloadDone {
+  color: #34d399;
+}
+
+.libraryDownloadActive {
+  color: var(--accent-red);
+}
+
+.libraryDownloadError {
+  color: #f87171;
+}
+
+.libraryDownloadActionBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(245, 246, 250, 0.68);
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.libraryDownloadActionBtn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}

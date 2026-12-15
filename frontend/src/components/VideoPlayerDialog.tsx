@@ -41,11 +41,13 @@ import { PlaySolidIcon } from './Icons';
 import { WatchPartyModal } from './WatchPartyModal';
 import { LiquidButton } from '../liquid-glass';
 import { useMobileLiquidGlass } from './MobileLiquidGlassContext';
+import { useDownloads } from './DownloadsContext';
 import {
   CHRISTMAS_ENABLED,
   WatchPartyChristmasSnow,
 } from '../christmas/WatchPartyChristmasOverlay';
 import type { FullscreenOrientationId } from '../settings';
+import type { SocialFriend } from '../utils/social';
 import type {
   PlaybackRequest,
   WatchPartyChatMessage,
@@ -74,6 +76,12 @@ interface VideoPlayerDialogProps {
   onClose: () => void;
   onLeaveParty?: () => void;
   onStartParty?: (playback: PlaybackRequest, session: WatchPartySession) => void;
+  friends?: SocialFriend[];
+  onInviteFriends?: (
+    friendIds: string[],
+    roomCode: string,
+    media: WatchPartyMedia
+  ) => Promise<void> | void;
   onOpenProfileSettings?: () => void;
   onSaveProgress: (item: WatchProgressItem) => void;
   onChangeRequest: (next: PlaybackRequest) => void;
@@ -299,6 +307,8 @@ export function VideoPlayerDialog({
   onClose,
   onLeaveParty,
   onStartParty,
+  friends = [],
+  onInviteFriends,
   onOpenProfileSettings,
   onSaveProgress,
   onChangeRequest,
@@ -465,6 +475,11 @@ export function VideoPlayerDialog({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [partyNotice, setPartyNotice] = useState<{ id: number; text: string } | null>(null);
   const [playerPartyModalOpen, setPlayerPartyModalOpen] = useState(false);
+  const [invitedFriendMap, setInvitedFriendMap] = useState<Record<string, boolean>>({});
+  const [isOfflinePlayback, setIsOfflinePlayback] = useState(false);
+  const downloads = useDownloads();
+  const getOfflineHlsUrlRef = useRef(downloads.getOfflineHlsUrl);
+  getOfflineHlsUrlRef.current = downloads.getOfflineHlsUrl;
 
   useEffect(() => {
     if (!request || partySession) {
@@ -1168,9 +1183,18 @@ export function VideoPlayerDialog({
 
     cleanupHls();
 
+    const offlineUrl = !activeReq.isTrailer
+      ? getOfflineHlsUrlRef.current(activeReq.titleId, activeReq.episode?.id ?? null)
+      : null;
+    setIsOfflinePlayback(Boolean(offlineUrl));
+
     const streamReq = activeReq.isTrailer
       ? fetchPreviewStream(activeReq.titleId, activeReq.slug, ctrl.signal)
-      : fetchStreamUrl(activeReq.titleId, activeReq.episode?.id ?? null, false, ctrl.signal);
+      : offlineUrl
+        ? Promise.resolve({ hlsUrl: offlineUrl })
+        : fetchStreamUrl(activeReq.titleId, activeReq.episode?.id ?? null, false, ctrl.signal);
+
+    let offlineFallbackAttempted = false;
 
     streamReq
       .then((res) => {
@@ -1299,6 +1323,21 @@ export function VideoPlayerDialog({
 
           hls.on(Hls.Events.ERROR, (_, data) => {
             if (!data.fatal) return;
+            if (offlineUrl && !offlineFallbackAttempted && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              offlineFallbackAttempted = true;
+              setIsOfflinePlayback(false);
+              fetchStreamUrl(activeReq.titleId, activeReq.episode?.id ?? null, false, ctrl.signal)
+                .then((fallbackRes) => {
+                  if (ctrl.signal.aborted || hlsRef.current !== hls) return;
+                  hls.loadSource(fallbackRes.hlsUrl);
+                  hls.startLoad();
+                })
+                .catch(() => {
+                  setErrorMsg('Impossibile riprodurre il download locale o lo stream online.');
+                  setLoading(false);
+                });
+              return;
+            }
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
               hls.startLoad();
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
@@ -3222,10 +3261,20 @@ export function VideoPlayerDialog({
                   <ChevronLeft size={23} strokeWidth={2.2} className="iosBackChevron" />
                 </button>
                 <div className="playerTitleStack">
-                  <div
-                    className={`playerTitleText${request?.type === 'movie' ? ' isMovie' : ''}`}
-                  >
-                    {request?.titleName}
+                  <div className="playerTitleRow">
+                    <div
+                      className={`playerTitleText${request?.type === 'movie' ? ' isMovie' : ''}`}
+                    >
+                      {request?.titleName}
+                    </div>
+                    {isOfflinePlayback && (
+                      <span
+                        className="playerOfflineBadge"
+                        title="Riproduzione locale da dispositivo (0 banda video)"
+                      >
+                        Offline
+                      </span>
+                    )}
                   </div>
                   {request?.isTrailer ? (
                     <div className="playerSubText">Trailer</div>
@@ -4022,6 +4071,56 @@ export function VideoPlayerDialog({
                       ))}
                     </div>
 
+                    {friends.length > 0 && onInviteFriends && request && (
+                      <div className="partyDrawerInviteBlock">
+                        <span className="partyDrawerStatus">Invita amici</span>
+                        <div className="partyFriendChipStrip">
+                          {[...friends]
+                            .sort((a, b) =>
+                              Boolean(a.online) !== Boolean(b.online)
+                                ? a.online
+                                  ? -1
+                                  : 1
+                                : a.name.localeCompare(b.name)
+                            )
+                            .map((f) => {
+                              const sent = Boolean(invitedFriendMap[f.userId]);
+                              return (
+                                <button
+                                  key={f.userId}
+                                  type="button"
+                                  className={`partyFriendChip tapScaleBtn${sent ? ' isSelected' : ''}`}
+                                  onClick={() => {
+                                    if (sent) return;
+                                    setInvitedFriendMap((prev) => ({ ...prev, [f.userId]: true }));
+                                    Promise.resolve(
+                                      onInviteFriends(
+                                        [f.userId],
+                                        partySession.code,
+                                        toPartyMedia(request)
+                                      )
+                                    ).catch(() => {
+                                      setInvitedFriendMap((prev) => {
+                                        const next = { ...prev };
+                                        delete next[f.userId];
+                                        return next;
+                                      });
+                                    });
+                                  }}
+                                >
+                                  <span
+                                    className={`partyFriendDot${f.online ? ' isOnline' : ''}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="partyFriendChipName">{f.name}</span>
+                                  {sent && <Check size={12} strokeWidth={2.5} />}
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+
                     {isPartyHost && (
                       <button
                         type="button"
@@ -4253,6 +4352,8 @@ export function VideoPlayerDialog({
           profileNameColor={profileNameColor}
           profileAvatar={profileAvatar}
           defaultAllowAllControls={partyDefaultAllowAll}
+          friends={friends}
+          onInviteFriends={onInviteFriends}
           onOpenProfileSettings={() => {
             setPlayerPartyModalOpen(false);
             isUnloadingStreamRef.current = true;

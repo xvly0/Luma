@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{webview::Color, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{webview::Color, UserAttentionType, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use url::Url;
 use vela_core::server::{
     bind_listener, build_router, load_saved_desktop_theme, set_desktop_theme_callback,
-    DesktopThemePayload,
+    set_desktop_window_action_callback, DesktopThemePayload,
 };
 use vela_core::updater::cleanup_old_binary;
 
@@ -130,6 +130,24 @@ fn main() {
                 let target_win = win_clone.clone();
                 let _ = app_handle.run_on_main_thread(move || {
                     apply_window_theme(&target_win, &payload);
+                });
+            });
+
+            let app_handle2 = app.handle().clone();
+            let win_clone2 = win.clone();
+            set_desktop_window_action_callback(move |action| {
+                let target_win = win_clone2.clone();
+                let _ = app_handle2.run_on_main_thread(move || {
+                    if action == "focus" {
+                        let _ = target_win.unminimize();
+                        let _ = target_win.show();
+                        let _ = target_win.set_focus();
+                    } else if action == "attention" {
+                        if !target_win.is_focused().unwrap_or(true) {
+                            let _ = target_win
+                                .request_user_attention(Some(UserAttentionType::Informational));
+                        }
+                    }
                 });
             });
 
