@@ -1,18 +1,24 @@
 use crate::domain_resolver::{now_ms, DomainResolver, USER_AGENT};
 use crate::stream_resolver::StreamResolver;
 use dashmap::DashMap;
-use futures::future::join_all;
 use regex::Regex;
 use reqwest::header::{ACCEPT, REFERER, USER_AGENT as HEADER_USER_AGENT};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
-use tokio::sync::Semaphore;
+use std::time::Duration;
+use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio::task::JoinHandle;
 use url::Url;
+
+const MAX_ATTEMPTS: usize = 6;
+const MAX_TOKEN_REFRESHES: usize = 3;
+const SEGMENT_WORKERS: usize = 4;
+const RETRY_DELAYS_MS: [u64; 6] = [800, 1800, 3500, 6000, 10000, 15000];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,10 +86,40 @@ pub struct DownloadStartParams {
     pub episode_name: String,
 }
 
+enum FetchError {
+    HttpStatus(u16, String),
+    Network(String),
+}
+
+impl FetchError {
+    fn into_message(self) -> String {
+        match self {
+            FetchError::HttpStatus(code, _) => format!("Errore server (HTTP {}) · riprova", code),
+            FetchError::Network(msg) => msg,
+        }
+    }
+}
+
+struct DownloadTask {
+    local_filename: String,
+    remote_url: RwLock<String>,
+    target_path: PathBuf,
+    optional: bool,
+}
+
+struct ResolvedPackage {
+    referer: String,
+    out_master: Vec<String>,
+    rewritten_pls: Vec<(String, String)>,
+    tasks: Vec<Arc<DownloadTask>>,
+}
+
 pub struct OfflineDownloadManager {
     root_dir: PathBuf,
+    download_client: Client,
     items: DashMap<String, DownloadItem>,
     active_tasks: DashMap<String, JoinHandle<()>>,
+    // Sequential Netflix-style queue prevents CDN throttling & connection resets
     slots: Arc<Semaphore>,
 }
 
@@ -124,6 +160,51 @@ pub fn make_download_key(title_id: i32, episode_id: Option<i32>) -> String {
     }
 }
 
+fn referer_for(url: &str) -> String {
+    if let Ok(u) = Url::parse(url) {
+        if let Some(host) = u.host_str() {
+            if host.to_ascii_lowercase().contains("vixcloud") {
+                return format!("{}://{}/", u.scheme(), host);
+            }
+        }
+    }
+    "https://vixcloud.cc/".to_string()
+}
+
+fn jitter_ms(seed: usize) -> u64 {
+    ((now_ms().wrapping_add((seed as u64).wrapping_mul(131))) % 380) + 120
+}
+
+fn persist_meta_sync(root_dir: &Path, item: &DownloadItem) {
+    let dir = root_dir.join(&item.key);
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(serialized) = serde_json::to_string(item) {
+        let part = dir.join("meta.json.part");
+        let dst = dir.join("meta.json");
+        if fs::write(&part, &serialized).is_ok() {
+            if fs::rename(&part, &dst).is_err() {
+                let _ = fs::write(&dst, &serialized);
+                let _ = fs::remove_file(&part);
+            }
+        }
+    }
+}
+
+fn cleanup_part_files(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.ends_with(".part"))
+                .unwrap_or(false)
+            {
+                let _ = fs::remove_file(p);
+            }
+        }
+    }
+}
+
 impl OfflineDownloadManager {
     pub fn global() -> Arc<Self> {
         INSTANCE
@@ -137,26 +218,67 @@ impl OfflineDownloadManager {
                         if !path.is_dir() {
                             continue;
                         }
+                        cleanup_part_files(&path);
                         let meta = path.join("meta.json");
-                        let master = path.join("master.m3u8");
-                        if meta.is_file() && master.is_file() {
-                            if let Ok(raw) = fs::read_to_string(&meta) {
-                                if let Ok(parsed) = serde_json::from_str::<DownloadItem>(&raw) {
-                                    if parsed.status == "completed" {
-                                        items.insert(parsed.key.clone(), parsed);
-                                        continue;
-                                    }
+                        if !meta.is_file() {
+                            let _ = fs::remove_dir_all(&path);
+                            continue;
+                        }
+                        if let Ok(raw) = fs::read_to_string(&meta) {
+                            if let Ok(mut parsed) = serde_json::from_str::<DownloadItem>(&raw) {
+                                if parsed.status == "completed" && path.join("master.m3u8").is_file() {
+                                    items.insert(parsed.key.clone(), parsed);
+                                    continue;
+                                }
+                                if parsed.status == "error" {
+                                    items.insert(parsed.key.clone(), parsed);
+                                    continue;
+                                }
+                                // Interrupted mid-download: keep partial segments so Retry resumes cleanly
+                                let partial_bytes: u64 = fs::read_dir(&path)
+                                    .ok()
+                                    .map(|rd| {
+                                        rd.flatten()
+                                            .filter(|e| {
+                                                let n = e.file_name();
+                                                let s = n.to_string_lossy();
+                                                !s.ends_with(".json") && !s.ends_with(".m3u8")
+                                            })
+                                            .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+                                            .sum()
+                                    })
+                                    .unwrap_or(0);
+                                if partial_bytes > 0 {
+                                    parsed.status = "error".to_string();
+                                    parsed.bytes_downloaded = partial_bytes;
+                                    parsed.error = "Download interrotto · tocca per riprendere".to_string();
+                                    persist_meta_sync(&root, &parsed);
+                                    items.insert(parsed.key.clone(), parsed);
+                                    continue;
                                 }
                             }
                         }
                         let _ = fs::remove_dir_all(&path);
                     }
                 }
+
+                // Dedicated reqwest client for large HLS segments:
+                // generous connect + read timeout, NO short total call timeout!
+                let download_client = Client::builder()
+                    .dns_resolver(DomainResolver::global().doh())
+                    .redirect(reqwest::redirect::Policy::limited(10))
+                    .connect_timeout(Duration::from_secs(15))
+                    .read_timeout(Duration::from_secs(60))
+                    .pool_max_idle_per_host(10)
+                    .build()
+                    .unwrap_or_else(|_| DomainResolver::global().client().clone());
+
                 Arc::new(Self {
                     root_dir: root,
+                    download_client,
                     items,
                     active_tasks: DashMap::new(),
-                    slots: Arc::new(Semaphore::new(2)),
+                    slots: Arc::new(Semaphore::new(1)),
                 })
             })
             .clone()
@@ -182,9 +304,12 @@ impl OfflineDownloadManager {
 
     pub fn start(self: &Arc<Self>, params: DownloadStartParams) -> DownloadItem {
         let key = make_download_key(params.title_id, params.episode_id);
-        if let Some(existing) = self.items.get(&key) {
-            let st = existing.status.as_str();
-            if matches!(st, "completed" | "downloading" | "resolving" | "queued") {
+        let prev = self.items.get(&key).map(|e| e.value().clone());
+        if let Some(ref existing) = prev {
+            if matches!(
+                existing.status.as_str(),
+                "completed" | "downloading" | "resolving" | "queued"
+            ) {
                 return existing.clone();
             }
         }
@@ -210,15 +335,20 @@ impl OfflineDownloadManager {
             episode_number: params.episode_number,
             episode_name: params.episode_name,
             status: "queued".to_string(),
-            progress: 0,
-            bytes_downloaded: 0,
-            total_segments: 0,
-            downloaded_segments: 0,
-            created_at: now_ms(),
+            progress: prev.as_ref().map(|p| p.progress.clamp(0, 98)).unwrap_or(0),
+            bytes_downloaded: prev.as_ref().map(|p| p.bytes_downloaded).unwrap_or(0),
+            total_segments: prev.as_ref().map(|p| p.total_segments).unwrap_or(0),
+            downloaded_segments: prev.as_ref().map(|p| p.downloaded_segments).unwrap_or(0),
+            created_at: prev
+                .as_ref()
+                .map(|p| p.created_at)
+                .filter(|&ts| ts > 0)
+                .unwrap_or_else(now_ms),
             error: String::new(),
         };
 
         self.items.insert(key.clone(), initial.clone());
+        persist_meta_sync(&self.root_dir, &initial);
 
         let mgr = self.clone();
         let key_clone = key.clone();
@@ -268,45 +398,72 @@ impl OfflineDownloadManager {
         false
     }
 
-    fn update_item<F>(&self, key: &str, f: F)
+    fn update_item<F>(&self, key: &str, persist: bool, f: F)
     where
         F: FnOnce(&mut DownloadItem),
     {
         if let Some(mut entry) = self.items.get_mut(key) {
             f(entry.value_mut());
-            if entry.status == "completed" {
-                let dir = self.root_dir.join(key);
-                let _ = fs::create_dir_all(&dir);
-                if let Ok(serialized) = serde_json::to_string(entry.value()) {
-                    let _ = fs::write(dir.join("meta.json"), serialized);
-                }
+            if persist || entry.status == "completed" || entry.status == "error" {
+                persist_meta_sync(&self.root_dir, entry.value());
             }
         }
     }
 
-    async fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
-        let client = DomainResolver::global().client();
-        let resp = client
+    async fn http_get_bytes_once(&self, url: &str, referer: &str) -> Result<Vec<u8>, FetchError> {
+        let resp = self
+            .download_client
             .get(url)
             .header(HEADER_USER_AGENT, USER_AGENT)
-            .header(REFERER, "https://vixcloud.co/")
+            .header(REFERER, referer)
             .header(ACCEPT, "*/*")
             .send()
             .await
-            .map_err(|e| format!("Errore rete: {}", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("HTTP {} scaricando risorsa", resp.status().as_u16()));
+            .map_err(|e| {
+                if e.is_timeout() {
+                    FetchError::Network("Connessione lenta o interrotta · riprova".to_string())
+                } else {
+                    FetchError::Network(format!("Errore rete: {}", e))
+                }
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(FetchError::HttpStatus(
+                status.as_u16(),
+                format!("HTTP {}", status.as_u16()),
+            ));
         }
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| format!("Errore lettura dati: {}", e))?;
+            .map_err(|e| FetchError::Network(format!("Connessione interrotta: {}", e)))?;
+        if bytes.is_empty() {
+            return Err(FetchError::Network("Segmento vuoto ricevuto".to_string()));
+        }
         Ok(bytes.to_vec())
     }
 
-    async fn http_get_text(url: &str) -> Result<String, String> {
-        let b = Self::http_get_bytes(url).await?;
-        Ok(String::from_utf8_lossy(&b).into_owned())
+    async fn http_get_text_with_retry(&self, url: &str, referer: &str) -> Result<String, String> {
+        let mut last_err = String::from("Connessione interrotta");
+        for attempt in 0..MAX_ATTEMPTS {
+            match self.http_get_bytes_once(url, referer).await {
+                Ok(b) => return Ok(String::from_utf8_lossy(&b).into_owned()),
+                Err(FetchError::HttpStatus(code, msg)) => {
+                    if matches!(code, 401 | 403 | 404 | 410) {
+                        return Err(format!("Errore server (HTTP {})", code));
+                    }
+                    last_err = msg;
+                }
+                Err(FetchError::Network(msg)) => {
+                    last_err = msg;
+                }
+            }
+            if attempt + 1 < MAX_ATTEMPTS {
+                let d = RETRY_DELAYS_MS[attempt.min(RETRY_DELAYS_MS.len() - 1)] + jitter_ms(attempt);
+                tokio::time::sleep(Duration::from_millis(d)).await;
+            }
+        }
+        Err(last_err)
     }
 
     fn resolve_url(base_url: &str, rel: &str) -> Result<String, String> {
@@ -320,55 +477,49 @@ impl OfflineDownloadManager {
             .map_err(|e| format!("URL relativo non valido: {}", e))
     }
 
-    async fn run_download_job(&self, key: &str, initial: &DownloadItem) {
-        let item_dir = self.root_dir.join(key);
-        let res = self.run_download_inner(key, initial, &item_dir).await;
-        if let Err(err) = res {
-            let _ = fs::remove_dir_all(&item_dir);
-            self.update_item(key, |it| {
-                it.status = "error".to_string();
-                it.error = err.chars().take(140).collect();
-            });
-        }
-    }
-
-    async fn run_download_inner(
+    async fn resolve_package(
         &self,
-        key: &str,
         initial: &DownloadItem,
         item_dir: &Path,
-    ) -> Result<(), String> {
-        let _ = fs::remove_dir_all(item_dir);
-        fs::create_dir_all(item_dir).map_err(|e| format!("Impossibile creare cartella: {}", e))?;
-
-        self.update_item(key, |it| {
-            it.status = "resolving".to_string();
-            it.progress = 1;
-            it.error.clear();
-        });
-
+    ) -> Result<ResolvedPackage, String> {
         let stream = StreamResolver::global()
             .resolve_hls(initial.title_id, initial.episode_id, true)
             .await?;
         let master_url = stream.hls_url;
-        let master_text = Self::http_get_text(&master_url).await?;
+        let referer = referer_for(&master_url);
+        let master_text = self.http_get_text_with_retry(&master_url, &referer).await?;
         let master_lines: Vec<&str> = master_text.lines().collect();
 
-        let uri_re = Regex::new(r#"URI="([^"]+)""#).unwrap();
-        let bw_re = Regex::new(r"BANDWIDTH=(\d+)").unwrap();
-        let audio_grp_re = Regex::new(r#"AUDIO="([^"]+)""#).unwrap();
-        let subs_grp_re = Regex::new(r#"SUBTITLES="([^"]+)""#).unwrap();
-        let mtype_re = Regex::new(r"TYPE=([A-Z-]+)").unwrap();
-        let grpid_re = Regex::new(r#"GROUP-ID="([^"]+)""#).unwrap();
-        let lang_re = Regex::new(r#"LANGUAGE="([^"]+)""#).unwrap();
-        let name_re = Regex::new(r#"NAME="([^"]+)""#).unwrap();
-        let def_re = Regex::new(r"DEFAULT=(YES|NO)").unwrap();
+        static URI_RE: OnceLock<Regex> = OnceLock::new();
+        static BW_RE: OnceLock<Regex> = OnceLock::new();
+        static AUDIO_GRP_RE: OnceLock<Regex> = OnceLock::new();
+        static SUBS_GRP_RE: OnceLock<Regex> = OnceLock::new();
+        static MTYPE_RE: OnceLock<Regex> = OnceLock::new();
+        static GRPID_RE: OnceLock<Regex> = OnceLock::new();
+        static LANG_RE: OnceLock<Regex> = OnceLock::new();
+        static NAME_RE: OnceLock<Regex> = OnceLock::new();
+        static DEF_RE: OnceLock<Regex> = OnceLock::new();
+        static STRIP_AUDIO_RE: OnceLock<Regex> = OnceLock::new();
+        static STRIP_SUBS_RE: OnceLock<Regex> = OnceLock::new();
+
+        let uri_re = URI_RE.get_or_init(|| Regex::new(r#"URI="([^"]+)""#).unwrap());
+        let bw_re = BW_RE.get_or_init(|| Regex::new(r"BANDWIDTH=(\d+)").unwrap());
+        let audio_grp_re = AUDIO_GRP_RE.get_or_init(|| Regex::new(r#"AUDIO="([^"]+)""#).unwrap());
+        let subs_grp_re = SUBS_GRP_RE.get_or_init(|| Regex::new(r#"SUBTITLES="([^"]+)""#).unwrap());
+        let mtype_re = MTYPE_RE.get_or_init(|| Regex::new(r"TYPE=([A-Z-]+)").unwrap());
+        let grpid_re = GRPID_RE.get_or_init(|| Regex::new(r#"GROUP-ID="([^"]+)""#).unwrap());
+        let lang_re = LANG_RE.get_or_init(|| Regex::new(r#"LANGUAGE="([^"]+)""#).unwrap());
+        let name_re = NAME_RE.get_or_init(|| Regex::new(r#"NAME="([^"]+)""#).unwrap());
+        let def_re = DEF_RE.get_or_init(|| Regex::new(r"DEFAULT=(YES|NO)").unwrap());
+        let strip_audio_re = STRIP_AUDIO_RE.get_or_init(|| Regex::new(r#",?AUDIO="[^"]+""#).unwrap());
+        let strip_subs_re = STRIP_SUBS_RE.get_or_init(|| Regex::new(r#",?SUBTITLES="[^"]+""#).unwrap());
 
         struct PreparedPlaylist {
             local_name: String,
             base_url: String,
             lines: Vec<String>,
             prefix: String,
+            optional: bool,
         }
 
         let mut playlists: Vec<PreparedPlaylist> = Vec::new();
@@ -384,6 +535,7 @@ impl OfflineDownloadManager {
                 base_url: master_url.clone(),
                 lines: master_lines.iter().map(|s| s.to_string()).collect(),
                 prefix: "v".to_string(),
+                optional: false,
             });
             out_master.push("#EXTM3U".to_string());
             out_master.push("#EXT-X-VERSION:3".to_string());
@@ -506,62 +658,64 @@ impl OfflineDownloadManager {
             out_master.push("#EXT-X-VERSION:3".to_string());
             out_master.push("#EXT-X-INDEPENDENT-SEGMENTS".to_string());
 
+            let mut kept_audio = 0usize;
             for (idx, tr) in audio_tracks.iter().enumerate() {
                 let local_pl = format!("audio_{}.m3u8", idx);
-                let text = Self::http_get_text(&tr.uri).await?;
+                let text = self.http_get_text_with_retry(&tr.uri, &referer).await?;
                 playlists.push(PreparedPlaylist {
                     local_name: local_pl.clone(),
                     base_url: tr.uri.clone(),
                     lines: text.lines().map(|s| s.to_string()).collect(),
                     prefix: format!("a{}", idx),
+                    optional: false,
                 });
                 let rewritten = uri_re
                     .replace(&tr.raw_line, format!(r#"URI="{}""#, local_pl))
                     .into_owned();
                 out_master.push(rewritten);
+                kept_audio += 1;
             }
 
+            let mut kept_subs = 0usize;
             for (idx, tr) in sub_tracks.iter().enumerate() {
                 let local_pl = format!("sub_{}.m3u8", idx);
-                let text = Self::http_get_text(&tr.uri).await?;
-                playlists.push(PreparedPlaylist {
-                    local_name: local_pl.clone(),
-                    base_url: tr.uri.clone(),
-                    lines: text.lines().map(|s| s.to_string()).collect(),
-                    prefix: format!("s{}", idx),
-                });
-                let rewritten = uri_re
-                    .replace(&tr.raw_line, format!(r#"URI="{}""#, local_pl))
-                    .into_owned();
-                out_master.push(rewritten);
+                if let Ok(text) = self.http_get_text_with_retry(&tr.uri, &referer).await {
+                    playlists.push(PreparedPlaylist {
+                        local_name: local_pl.clone(),
+                        base_url: tr.uri.clone(),
+                        lines: text.lines().map(|s| s.to_string()).collect(),
+                        prefix: format!("s{}", idx),
+                        optional: true,
+                    });
+                    let rewritten = uri_re
+                        .replace(&tr.raw_line, format!(r#"URI="{}""#, local_pl))
+                        .into_owned();
+                    out_master.push(rewritten);
+                    kept_subs += 1;
+                }
             }
 
-            let video_text = Self::http_get_text(&best_url).await?;
+            let video_text = self.http_get_text_with_retry(&best_url, &referer).await?;
             playlists.push(PreparedPlaylist {
                 local_name: "video.m3u8".to_string(),
                 base_url: best_url,
                 lines: video_text.lines().map(|s| s.to_string()).collect(),
                 prefix: "v".to_string(),
+                optional: false,
             });
 
             let mut final_inf = best_inf;
-            if audio_tracks.is_empty() {
-                final_inf = Regex::new(r#",?AUDIO="[^"]+""#)
-                    .unwrap()
-                    .replace_all(&final_inf, "")
-                    .into_owned();
+            if kept_audio == 0 {
+                final_inf = strip_audio_re.replace_all(&final_inf, "").into_owned();
             }
-            if sub_tracks.is_empty() {
-                final_inf = Regex::new(r#",?SUBTITLES="[^"]+""#)
-                    .unwrap()
-                    .replace_all(&final_inf, "")
-                    .into_owned();
+            if kept_subs == 0 {
+                final_inf = strip_subs_re.replace_all(&final_inf, "").into_owned();
             }
             out_master.push(final_inf);
             out_master.push("video.m3u8".to_string());
         }
 
-        let mut tasks: Vec<(String, PathBuf)> = Vec::new();
+        let mut tasks: Vec<Arc<DownloadTask>> = Vec::new();
         let mut key_map: HashMap<String, String> = HashMap::new();
         let mut rewritten_pls: Vec<(String, String)> = Vec::new();
 
@@ -583,13 +737,23 @@ impl OfflineDownloadManager {
                             } else {
                                 let fname = format!("key_{}.bin", key_map.len());
                                 key_map.insert(abs.clone(), fname.clone());
-                                tasks.push((abs, item_dir.join(&fname)));
+                                tasks.push(Arc::new(DownloadTask {
+                                    local_filename: fname.clone(),
+                                    remote_url: RwLock::new(abs),
+                                    target_path: item_dir.join(&fname),
+                                    optional: pl.optional,
+                                }));
                                 fname
                             }
                         } else {
                             let fname = format!("{}_init_{}.mp4", pl.prefix, map_idx);
                             map_idx += 1;
-                            tasks.push((abs, item_dir.join(&fname)));
+                            tasks.push(Arc::new(DownloadTask {
+                                local_filename: fname.clone(),
+                                remote_url: RwLock::new(abs),
+                                target_path: item_dir.join(&fname),
+                                optional: pl.optional,
+                            }));
                             fname
                         };
                         let rewritten = uri_re
@@ -618,82 +782,276 @@ impl OfflineDownloadManager {
                 };
                 let fname = format!("{}_{:05}.{}", pl.prefix, seg_idx, ext);
                 seg_idx += 1;
-                tasks.push((abs, item_dir.join(&fname)));
+                tasks.push(Arc::new(DownloadTask {
+                    local_filename: fname.clone(),
+                    remote_url: RwLock::new(abs),
+                    target_path: item_dir.join(&fname),
+                    optional: pl.optional,
+                }));
                 out_lines.push(fname);
             }
             rewritten_pls.push((pl.local_name.clone(), out_lines.join("\n")));
         }
 
-        let total = tasks.len().max(1);
-        self.update_item(key, |it| {
-            it.status = "downloading".to_string();
-            it.progress = 2;
-            it.total_segments = total;
-            it.downloaded_segments = 0;
+        Ok(ResolvedPackage {
+            referer,
+            out_master,
+            rewritten_pls,
+            tasks,
+        })
+    }
+
+    async fn run_download_job(self: &Arc<Self>, key: &str, initial: &DownloadItem) {
+        let item_dir = self.root_dir.join(key);
+        let res = self.run_download_inner(key, initial, &item_dir).await;
+        if let Err(err) = res {
+            // Preserve completed segment checkpoints on disk so Retry resumes right where it stopped!
+            cleanup_part_files(&item_dir);
+            self.update_item(key, true, |it| {
+                it.status = "error".to_string();
+                it.error = err.chars().take(140).collect();
+            });
+        }
+    }
+
+    async fn run_download_inner(
+        self: &Arc<Self>,
+        key: &str,
+        initial: &DownloadItem,
+        item_dir: &Path,
+    ) -> Result<(), String> {
+        tokio::fs::create_dir_all(item_dir)
+            .await
+            .map_err(|e| format!("Impossibile creare cartella: {}", e))?;
+        cleanup_part_files(item_dir);
+
+        self.update_item(key, true, |it| {
+            it.status = "resolving".to_string();
+            it.progress = it.progress.max(1);
+            it.error.clear();
         });
+
+        let pkg = Arc::new(RwLock::new(self.resolve_package(initial, item_dir).await?));
+        let all_tasks = pkg.read().await.tasks.clone();
+        let total = all_tasks.len().max(1);
 
         let done_count = Arc::new(AtomicUsize::new(0));
         let total_bytes = Arc::new(AtomicU64::new(0));
-        let seg_sem = Arc::new(Semaphore::new(6));
+        let mut pending: Vec<Arc<DownloadTask>> = Vec::with_capacity(all_tasks.len());
 
-        let futs = tasks.into_iter().map(|(remote_url, target_path)| {
-            let sem = seg_sem.clone();
-            let done_c = done_count.clone();
-            let bytes_c = total_bytes.clone();
-            let key_s = key.to_string();
-            async move {
-                let _permit = sem
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| "Download annullato".to_string())?;
-                let mut data: Option<Vec<u8>> = None;
-                let mut last_err = String::new();
-                for _ in 0..3 {
-                    match Self::http_get_bytes(&remote_url).await {
-                        Ok(b) => {
-                            data = Some(b);
-                            break;
-                        }
-                        Err(e) => last_err = e,
-                    }
+        for t in all_tasks {
+            if let Ok(meta) = tokio::fs::metadata(&t.target_path).await {
+                if meta.is_file() && meta.len() > 0 {
+                    done_count.fetch_add(1, Ordering::Relaxed);
+                    total_bytes.fetch_add(meta.len(), Ordering::Relaxed);
+                    continue;
                 }
-                let bytes = data.ok_or_else(|| {
-                    if last_err.is_empty() {
-                        "Errore scaricamento segmento".to_string()
-                    } else {
-                        last_err
-                    }
-                })?;
-                fs::write(&target_path, &bytes)
-                    .map_err(|e| format!("Errore scrittura disco: {}", e))?;
-                let n = done_c.fetch_add(1, Ordering::Relaxed) + 1;
-                let b = bytes_c.fetch_add(bytes.len() as u64, Ordering::Relaxed) + bytes.len() as u64;
-                if n == total || n % 2 == 0 {
-                    let pct = (((n * 98) / total) as i32 + 1).clamp(2, 99);
-                    OfflineDownloadManager::global().update_item(&key_s, |it| {
-                        it.progress = pct;
-                        it.downloaded_segments = n;
-                        it.bytes_downloaded = b;
-                    });
-                }
-                Ok::<(), String>(())
             }
+            pending.push(t);
+        }
+
+        let start_done = done_count.load(Ordering::Relaxed);
+        let start_bytes = total_bytes.load(Ordering::Relaxed);
+        let start_pct = (((start_done * 98) / total) as i32 + 1).clamp(2, 99);
+        self.update_item(key, true, |it| {
+            it.status = "downloading".to_string();
+            it.progress = start_pct;
+            it.total_segments = total;
+            it.downloaded_segments = start_done;
+            it.bytes_downloaded = start_bytes;
         });
 
-        let results = join_all(futs).await;
-        for r in results {
-            r?;
+        let pending = Arc::new(pending);
+        let cursor = Arc::new(AtomicUsize::new(0));
+        let aborted = Arc::new(AtomicBool::new(false));
+        let first_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let refresh_mutex = Arc::new(Mutex::new(()));
+        let refresh_gen = Arc::new(AtomicUsize::new(0));
+        let current_referer = Arc::new(RwLock::new(pkg.read().await.referer.clone()));
+
+        let worker_count = SEGMENT_WORKERS.min(pending.len().max(1));
+        let mut workers = Vec::with_capacity(worker_count);
+
+        for _ in 0..worker_count {
+            let mgr = self.clone();
+            let pending_c = pending.clone();
+            let cursor_c = cursor.clone();
+            let done_c = done_count.clone();
+            let bytes_c = total_bytes.clone();
+            let aborted_c = aborted.clone();
+            let err_c = first_error.clone();
+            let refresh_lock = refresh_mutex.clone();
+            let refresh_g = refresh_gen.clone();
+            let referer_rw = current_referer.clone();
+            let pkg_rw = pkg.clone();
+            let key_s = key.to_string();
+            let init_c = initial.clone();
+            let dir_c = item_dir.to_path_buf();
+
+            workers.push(tokio::spawn(async move {
+                loop {
+                    if aborted_c.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let idx = cursor_c.fetch_add(1, Ordering::Relaxed);
+                    if idx >= pending_c.len() {
+                        break;
+                    }
+                    let task = &pending_c[idx];
+                    let mut downloaded: Option<Vec<u8>> = None;
+                    let mut last_err: Option<FetchError> = None;
+
+                    for attempt in 0..MAX_ATTEMPTS {
+                        if aborted_c.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let gen_before = refresh_g.load(Ordering::Relaxed);
+                        let url_now = task.remote_url.read().await.clone();
+                        let ref_now = referer_rw.read().await.clone();
+
+                        match mgr.http_get_bytes_once(&url_now, &ref_now).await {
+                            Ok(b) => {
+                                downloaded = Some(b);
+                                break;
+                            }
+                            Err(FetchError::HttpStatus(code, msg)) => {
+                                if matches!(code, 401 | 403 | 410) {
+                                    if !task.optional && gen_before < MAX_TOKEN_REFRESHES {
+                                        let _guard = refresh_lock.lock().await;
+                                        if refresh_g.load(Ordering::Relaxed) == gen_before {
+                                            refresh_g.fetch_add(1, Ordering::Relaxed);
+                                            if let Ok(fresh) = mgr.resolve_package(&init_c, &dir_c).await {
+                                                let mut fresh_map: HashMap<String, String> =
+                                                    HashMap::with_capacity(fresh.tasks.len());
+                                                for ft in &fresh.tasks {
+                                                    let u = ft.remote_url.read().await.clone();
+                                                    fresh_map.insert(ft.local_filename.clone(), u);
+                                                }
+                                                for pt in pending_c.iter() {
+                                                    if let Some(nu) = fresh_map.get(&pt.local_filename) {
+                                                        *pt.remote_url.write().await = nu.clone();
+                                                    }
+                                                }
+                                                *referer_rw.write().await = fresh.referer.clone();
+                                                *pkg_rw.write().await = fresh;
+                                            } else {
+                                                tokio::time::sleep(Duration::from_millis(2000)).await;
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    last_err = Some(FetchError::HttpStatus(code, msg));
+                                    if task.optional {
+                                        break;
+                                    }
+                                } else if code == 404 && task.optional {
+                                    last_err = Some(FetchError::HttpStatus(code, msg));
+                                    break;
+                                } else if matches!(code, 429 | 502 | 503 | 504) {
+                                    last_err = Some(FetchError::HttpStatus(code, msg));
+                                    let base = RETRY_DELAYS_MS[attempt.min(RETRY_DELAYS_MS.len() - 1)];
+                                    tokio::time::sleep(Duration::from_millis(
+                                        (base * 7 / 5) + jitter_ms(idx + attempt),
+                                    ))
+                                    .await;
+                                    continue;
+                                } else {
+                                    last_err = Some(FetchError::HttpStatus(code, msg));
+                                }
+                            }
+                            Err(e @ FetchError::Network(_)) => {
+                                last_err = Some(e);
+                            }
+                        }
+
+                        if attempt + 1 < MAX_ATTEMPTS {
+                            let base = RETRY_DELAYS_MS[attempt.min(RETRY_DELAYS_MS.len() - 1)];
+                            tokio::time::sleep(Duration::from_millis(base + jitter_ms(idx + attempt)))
+                                .await;
+                        }
+                    }
+
+                    let bytes = match downloaded {
+                        Some(b) => b,
+                        None => {
+                            if task.optional {
+                                let _ = tokio::fs::write(&task.target_path, b"WEBVTT\n\n").await;
+                                Vec::new()
+                            } else {
+                                let msg = last_err
+                                    .map(|e| e.into_message())
+                                    .unwrap_or_else(|| "Errore scaricamento segmento".to_string());
+                                let mut lock = err_c.lock().await;
+                                if lock.is_none() {
+                                    *lock = Some(msg);
+                                }
+                                aborted_c.store(true, Ordering::Relaxed);
+                                return;
+                            }
+                        }
+                    };
+
+                    if !bytes.is_empty() {
+                        let mut part_os = task.target_path.as_os_str().to_os_string();
+                        part_os.push(".part");
+                        let part_path = PathBuf::from(part_os);
+                        if let Err(e) = tokio::fs::write(&part_path, &bytes).await {
+                            let mut lock = err_c.lock().await;
+                            if lock.is_none() {
+                                *lock = Some(format!("Errore scrittura disco: {}", e));
+                            }
+                            aborted_c.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        if tokio::fs::rename(&part_path, &task.target_path).await.is_err() {
+                            if let Err(e) = tokio::fs::write(&task.target_path, &bytes).await {
+                                let _ = tokio::fs::remove_file(&part_path).await;
+                                let mut lock = err_c.lock().await;
+                                if lock.is_none() {
+                                    *lock = Some(format!("Errore scrittura disco: {}", e));
+                                }
+                                aborted_c.store(true, Ordering::Relaxed);
+                                return;
+                            }
+                            let _ = tokio::fs::remove_file(&part_path).await;
+                        }
+                    }
+
+                    let n = done_c.fetch_add(1, Ordering::Relaxed) + 1;
+                    let b = bytes_c.fetch_add(bytes.len() as u64, Ordering::Relaxed)
+                        + bytes.len() as u64;
+                    if n == total || n % 2 == 0 {
+                        let pct = (((n * 98) / total) as i32 + 1).clamp(2, 99);
+                        mgr.update_item(&key_s, n % 25 == 0, |it| {
+                            it.progress = pct;
+                            it.downloaded_segments = n;
+                            it.bytes_downloaded = b;
+                        });
+                    }
+                }
+            }));
         }
 
-        for (name, content) in rewritten_pls {
-            fs::write(item_dir.join(name), content)
+        for w in workers {
+            let _ = w.await;
+        }
+
+        if let Some(err) = first_error.lock().await.take() {
+            return Err(err);
+        }
+
+        let final_pkg = pkg.read().await;
+        for (name, content) in &final_pkg.rewritten_pls {
+            tokio::fs::write(item_dir.join(name), content)
+                .await
                 .map_err(|e| format!("Errore scrittura playlist: {}", e))?;
         }
-        fs::write(item_dir.join("master.m3u8"), out_master.join("\n"))
+        tokio::fs::write(item_dir.join("master.m3u8"), final_pkg.out_master.join("\n"))
+            .await
             .map_err(|e| format!("Errore scrittura master playlist: {}", e))?;
 
         let final_bytes = total_bytes.load(Ordering::Relaxed);
-        self.update_item(key, |it| {
+        self.update_item(key, true, |it| {
             it.status = "completed".to_string();
             it.progress = 100;
             it.downloaded_segments = total;

@@ -221,14 +221,17 @@ object LumaApiInterceptor {
                 lower.endsWith(".vtt") -> "text/vtt"
                 else -> "application/octet-stream"
             }
-            val headers = mapOf(
-                "Cache-Control" to "no-store",
-                "Access-Control-Allow-Origin" to "*",
-                "Content-Length" to f.length().toString()
-            )
+            val totalLen = f.length()
+            val charset = if (mime.startsWith("text/") || mime.contains("mpegurl")) "utf-8" else null
+            val headers = LinkedHashMap<String, String>()
+            headers["Cache-Control"] = "no-store"
+            headers["Access-Control-Allow-Origin"] = "*"
+            headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges"
+            headers["Accept-Ranges"] = "bytes"
+            headers["Content-Length"] = totalLen.toString()
             return WebResourceResponse(
                 mime,
-                if (mime.startsWith("text/") || mime.contains("mpegurl")) "utf-8" else null,
+                charset,
                 200,
                 "OK",
                 headers,

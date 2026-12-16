@@ -31,6 +31,10 @@ export {
 } from './cache';
 
 export {
+  DEFAULT_CLEAR_MICRO_BLUR_PX,
+  HIGH_BLUR_ATTENUATION_START_PX,
+  HIGH_BLUR_SVG_BYPASS_PX,
+  computeHighBlurAttenuation,
   buildColorGradingMatrix,
   buildDispersionPasses,
   buildDisplacementMapParams,

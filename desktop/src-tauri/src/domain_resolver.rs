@@ -222,6 +222,10 @@ impl DomainResolver {
         &self.client
     }
 
+    pub fn doh(&self) -> Arc<DohResolver> {
+        self.doh.clone()
+    }
+
     pub fn should_proxy_host(&self, raw_host: &str) -> bool {
         let h = raw_host.trim().to_ascii_lowercase();
         if h.is_empty() {

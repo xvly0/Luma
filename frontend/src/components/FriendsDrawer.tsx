@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion';
 import {
   Bell,
@@ -128,11 +128,22 @@ export function FriendsDrawer({
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   const feedbackTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const confirmRemoveTimerRef = useRef<number | null>(null);
 
-  const offscreenY =
-    typeof window !== 'undefined' ? Math.max(540, Math.round(window.innerHeight * 0.88)) : 680;
+  const [offscreenY, setOffscreenY] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(540, Math.round(window.innerHeight * 0.88)) : 680
+  );
   const sheetY = useMotionValue(offscreenY);
   const scrimOpacity = useTransform(sheetY, [0, offscreenY], [1, 0]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setOffscreenY(Math.max(540, Math.round(window.innerHeight * 0.88)));
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const dragStateRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -149,10 +160,16 @@ export function FriendsDrawer({
     velocity: 0,
   });
 
-  const incomingRequests = requests.filter((r) => r.direction === 'incoming');
-  const outgoingRequests = requests.filter((r) => r.direction === 'outgoing');
+  const incomingRequests = useMemo(
+    () => requests.filter((r) => r.direction === 'incoming'),
+    [requests]
+  );
+  const outgoingRequests = useMemo(
+    () => requests.filter((r) => r.direction === 'outgoing'),
+    [requests]
+  );
   const notifCount = invites.length + incomingRequests.length;
-  const onlineCount = friends.filter((f) => f.online).length;
+  const onlineCount = useMemo(() => friends.filter((f) => f.online).length, [friends]);
 
   const showFeedback = (kind: 'ok' | 'err', text: string) => {
     if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
@@ -165,6 +182,8 @@ export function FriendsDrawer({
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      if (confirmRemoveTimerRef.current) window.clearTimeout(confirmRemoveTimerRef.current);
     };
   }, []);
 
@@ -230,7 +249,8 @@ export function FriendsDrawer({
       ta.remove();
     }
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
   };
 
   const handleAddFriend = async (e: React.FormEvent) => {
@@ -277,8 +297,13 @@ export function FriendsDrawer({
   const handleRemove = async (friendId: string) => {
     if (confirmRemoveId !== friendId) {
       setConfirmRemoveId(friendId);
+      if (confirmRemoveTimerRef.current) window.clearTimeout(confirmRemoveTimerRef.current);
+      confirmRemoveTimerRef.current = window.setTimeout(() => {
+        setConfirmRemoveId((cur) => (cur === friendId ? null : cur));
+      }, 4000);
       return;
     }
+    if (confirmRemoveTimerRef.current) window.clearTimeout(confirmRemoveTimerRef.current);
     setBusyAction(`rm:${friendId}`);
     try {
       await onRemoveFriend(friendId);
@@ -290,10 +315,14 @@ export function FriendsDrawer({
     }
   };
 
-  const sortedFriends = [...friends].sort((a, b) => {
-    if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+  const sortedFriends = useMemo(
+    () =>
+      [...friends].sort((a, b) => {
+        if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      }),
+    [friends]
+  );
 
   // Zero-re-render GPU drag handler attached to grab handle & sheet header
   const onDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -633,7 +662,11 @@ export function FriendsDrawer({
                   placeholder="Aggiungi con codice amico (es. 4K9-P2M)"
                   value={codeInput}
                   onChange={(e) => {
-                    setCodeInput(e.target.value.toUpperCase());
+                    const raw = e.target.value;
+                    const clean = sanitizeFriendCodeInput(raw);
+                    const formatted =
+                      clean.length > 3 ? `${clean.slice(0, 3)}-${clean.slice(3)}` : clean;
+                    setCodeInput(formatted);
                     if (feedback) setFeedback(null);
                   }}
                   maxLength={7}

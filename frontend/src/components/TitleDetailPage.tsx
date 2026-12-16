@@ -785,26 +785,23 @@ export function TitleDetailPage({
     }
     const toQueue = episodes.filter((ep) => {
       const existing = downloads.getItem(shown.id, ep.id);
-      return (
-        !existing ||
-        existing.status === 'error'
-      );
+      return !existing || existing.status === 'error';
     });
     if (toQueue.length === 0) return;
-    for (const ep of toQueue) {
-      await downloads.startDownload({
+    await downloads.startBatchDownloads(
+      toQueue.map((ep) => ({
         titleId: shown.id,
         slug: shown.slug,
         titleName: shown.name,
-        type: 'tv',
+        type: 'tv' as const,
         cover: ep.cover || shown.cover || shown.poster || shown.backdrop || '',
         year: shown.year || '',
         seasonNumber: activeSeason,
         episodeId: ep.id,
         episodeNumber: ep.number,
         episodeName: ep.name,
-      });
-    }
+      }))
+    );
     showToast(
       `Download avviato per ${toQueue.length} ${toQueue.length === 1 ? 'episodio' : 'episodi'}`
     );
@@ -1328,6 +1325,22 @@ export function TitleDetailPage({
                 </div>
 
                 {resumeCaption && <p className="detailResumeCaption">{resumeCaption}</p>}
+
+                {shown.type !== 'tv' && movieDl && (
+                  <p
+                    className={`detailDownloadCaption${
+                      movieDl.status === 'completed'
+                        ? ' isCompleted'
+                        : movieDl.status === 'error'
+                          ? ' isError'
+                          : ''
+                    }`}
+                  >
+                    {movieDl.status === 'error' && movieDl.error
+                      ? movieDl.error
+                      : primaryDlLabel}
+                  </p>
+                )}
 
                 <div className={`detailActionGrid${lg.enabled ? ' isLiquidGlass' : ''}`}>
                   {lg.enabled ? (
@@ -2019,7 +2032,8 @@ export function TitleDetailPage({
                                           isCurrentEp ||
                                           isEpCompleted ||
                                           epDlBusy ||
-                                          epDlStatus === 'completed') && (
+                                          epDlStatus === 'completed' ||
+                                          epDlStatus === 'error') && (
                                           <div className="episodeMetaLine">
                                             {ep.duration > 0 && (
                                               <span>{formatDuration(ep.duration)}</span>
@@ -2035,7 +2049,9 @@ export function TitleDetailPage({
                                             {!isCurrentEp && isEpCompleted && (
                                               <span className="episodeCompletedTag">Visto</span>
                                             )}
-                                            {(epDlBusy || epDlStatus === 'completed') && (
+                                            {(epDlBusy ||
+                                              epDlStatus === 'completed' ||
+                                              epDlStatus === 'error') && (
                                               <>
                                                 {(ep.duration > 0 || isCurrentEp || isEpCompleted) && (
                                                   <span className="episodeMetaDot" aria-hidden="true">
@@ -2047,6 +2063,10 @@ export function TitleDetailPage({
                                                     {epDlConfirm
                                                       ? 'Tocca per eliminare'
                                                       : `Offline${epDlSize ? ` · ${epDlSize}` : ''}`}
+                                                  </span>
+                                                ) : epDlStatus === 'error' ? (
+                                                  <span className="episodeDlErrorTag">
+                                                    Errore · Riprova
                                                   </span>
                                                 ) : epDlStatus === 'downloading' ? (
                                                   <span className="episodeDownloadingTag">

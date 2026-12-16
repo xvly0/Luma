@@ -9112,8 +9112,8 @@ dialog.playerDialog {
   position: relative;
   z-index: 1;
   width: min(460px, 100vw);
-  height: min(500px, 74vh);
-  max-height: min(82vh, 660px);
+  height: min(500px, 74dvh);
+  max-height: calc(100dvh - var(--safe-top) - 20px);
   border-radius: 30px 30px 0 0;
   background: rgba(13, 15, 22, 0.96);
   border-top: 1px solid rgba(255, 255, 255, 0.12);
@@ -9123,6 +9123,7 @@ dialog.playerDialog {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  will-change: transform;
 }
 
 .socialSheetPanel.isLiquidGlass {
@@ -9134,8 +9135,8 @@ dialog.playerDialog {
 
 .lumaSocialSheetSurface {
   width: 100%;
-  height: min(500px, 74vh);
-  max-height: min(82vh, 660px);
+  height: min(500px, 74dvh);
+  max-height: calc(100dvh - var(--safe-top) - 20px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -9901,15 +9902,42 @@ dialog.playerDialog {
   outline: none;
 }
 
+.detailDownloadIconBtn:active:not(:disabled) {
+  opacity: 0.78;
+}
+
 .detailDownloadIconBtn.isCompleted {
   background: rgba(16, 185, 129, 0.14);
   border-color: rgba(52, 211, 153, 0.34);
+}
+
+.detailDownloadCaption {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(245, 246, 250, 0.68);
+  margin: -2px 0 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detailDownloadCaption.isCompleted {
+  color: #6ee7b7;
+}
+
+.detailDownloadCaption.isError {
+  color: #fda4af;
 }
 
 .lumaDetailDlBtn .lgc-btn-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.lumaDetailDlBtn:active {
+  opacity: 0.8;
 }
 
 /* Inline "Scarica stagione" action opposite episode count in .detailSeasonMetaRow */
@@ -10019,6 +10047,11 @@ dialog.playerDialog {
 
 .episodeDownloadingTag {
   color: var(--accent-red);
+  font-weight: 600;
+}
+
+.episodeDlErrorTag {
+  color: #f87171;
   font-weight: 600;
 }
 
@@ -10182,6 +10215,16 @@ dialog.playerDialog {
   color: rgba(245, 246, 250, 0.68);
   background: rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
+}
+
+.libraryDownloadActionBtn.isRetry {
+  color: #fda4af;
+  background: rgba(248, 113, 113, 0.14);
+}
+
+.libraryDownloadActionBtn.isRetry:hover {
+  color: #ffffff;
+  background: rgba(248, 113, 113, 0.24);
 }
 
 .libraryDownloadActionBtn:hover {

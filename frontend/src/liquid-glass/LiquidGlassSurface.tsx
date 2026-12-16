@@ -13,7 +13,7 @@ import {
   useLiquidGlassPhysics,
   useResolvedTheme,
 } from './hooks';
-import { buildSvgFilterSpec } from './optics';
+import { buildSvgFilterSpec, HIGH_BLUR_SVG_BYPASS_PX } from './optics';
 import { resolveLiquidGlassConfig } from './presets';
 import type {
   GlassShape,
@@ -665,10 +665,17 @@ export const LiquidGlassSurface = forwardRef<HTMLElement, LiquidGlassSurfaceProp
 
     const config = resolveLiquidGlassConfig(glassOptions);
 
+    const hasBackdropZoom =
+      Math.abs(config.backdropScale.x - 1) > 1e-3 ||
+      Math.abs(config.backdropScale.y - 1) > 1e-3;
+    const highBlurFastPath =
+      config.blur >= HIGH_BLUR_SVG_BYPASS_PX && !hasBackdropZoom;
+
     const canUseSvgFilter =
       capability.supportsSvgBackdropFilter &&
       !config.disableSvgFilter &&
-      !capability.prefersReducedTransparency;
+      !capability.prefersReducedTransparency &&
+      !highBlurFastPath;
 
     const hasActiveHighlight =
       config.highlight.enabled &&

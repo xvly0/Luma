@@ -540,13 +540,17 @@ async fn downloads_delete_handler(
     (StatusCode::OK, Json(DownloadListResponse { items })).into_response()
 }
 
-async fn downloads_media_handler(Path((key, filename)): Path<(String, String)>) -> impl IntoResponse {
+async fn downloads_media_handler(
+    Path((key, filename)): Path<(String, String)>,
+    req_headers: HeaderMap,
+) -> impl IntoResponse {
     let Some(path) = OfflineDownloadManager::global().get_media_file(&key, &filename) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(bytes) = fs::read(&path) else {
+    let Ok(bytes) = tokio::fs::read(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let total_len = bytes.len();
     let lower = filename.to_ascii_lowercase();
     let mime = if lower.ends_with(".m3u8") {
         "application/vnd.apple.mpegurl"
@@ -559,11 +563,47 @@ async fn downloads_media_handler(Path((key, filename)): Path<(String, String)>) 
     } else {
         "application/octet-stream"
     };
+
+    if let Some(range_val) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        if let Some(spec) = range_val.strip_prefix("bytes=") {
+            let mut parts = spec.splitn(2, '-');
+            let start_s = parts.next().unwrap_or("").trim();
+            let end_s = parts.next().unwrap_or("").trim();
+            if let Ok(start) = start_s.parse::<usize>() {
+                if start < total_len {
+                    let end = end_s
+                        .parse::<usize>()
+                        .ok()
+                        .map(|e| e.min(total_len.saturating_sub(1)))
+                        .unwrap_or_else(|| total_len.saturating_sub(1));
+                    if end >= start {
+                        let slice = bytes[start..=end].to_vec();
+                        return Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header(header::CONTENT_TYPE, mime)
+                            .header(header::CACHE_CONTROL, "no-store")
+                            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                            .header(header::ACCEPT_RANGES, "bytes")
+                            .header(
+                                header::CONTENT_RANGE,
+                                format!("bytes {}-{}/{}", start, end, total_len),
+                            )
+                            .header(header::CONTENT_LENGTH, slice.len().to_string())
+                            .body(Body::from(slice))
+                            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    }
+                }
+            }
+        }
+    }
+
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, total_len.to_string())
         .body(Body::from(bytes))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bookmark, Heart, Trash2, X } from 'lucide-react';
+import { Bookmark, Heart, RotateCw, Trash2, X } from 'lucide-react';
 import { PlaySolidIcon, RatingStarIcon } from './Icons';
 import { useDownloads } from './DownloadsContext';
 import { DownloadRingIcon } from './DownloadRingIcon';
@@ -195,6 +195,14 @@ export const LibraryView = React.memo(function LibraryView({
                                 <PlaySolidIcon size={13} />
                               </span>
                             )}
+                            {dl.status === 'downloading' && dl.progress > 0 && (
+                              <div className="mediaProgressTrack">
+                                <div
+                                  className="mediaProgressFill"
+                                  style={{ width: `${Math.min(100, Math.max(2, dl.progress))}%` }}
+                                />
+                              </div>
+                            )}
                           </div>
                           <div className="libraryDownloadMeta">
                             <div className="libraryDownloadTitle">{dl.titleName}</div>
@@ -210,7 +218,9 @@ export const LibraryView = React.memo(function LibraryView({
                                   {sizeStr ? ` · ${sizeStr}` : ''}
                                 </span>
                               ) : dl.status === 'error' ? (
-                                <span className="libraryDownloadError">Errore download</span>
+                                <span className="libraryDownloadError">
+                                  {dl.error || 'Download interrotto · riprova'}
+                                </span>
                               ) : (
                                 <span className="libraryDownloadActive">
                                   {dl.status === 'queued' ? 'In coda…' : 'Preparazione…'}
@@ -219,6 +229,30 @@ export const LibraryView = React.memo(function LibraryView({
                             </div>
                           </div>
                         </button>
+                        {dl.status === 'error' && (
+                          <button
+                            type="button"
+                            className="libraryDownloadActionBtn isRetry tapScaleBtn"
+                            aria-label="Riprendi download"
+                            title="Riprendi download"
+                            onClick={() => {
+                              downloads.startDownload({
+                                titleId: dl.titleId,
+                                slug: dl.slug,
+                                titleName: dl.titleName,
+                                type: dl.type,
+                                cover: dl.cover,
+                                year: dl.year,
+                                seasonNumber: dl.seasonNumber ?? undefined,
+                                episodeId: dl.episodeId ?? undefined,
+                                episodeNumber: dl.episodeNumber ?? undefined,
+                                episodeName: dl.episodeName,
+                              });
+                            }}
+                          >
+                            <RotateCw size={15} strokeWidth={2.2} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="libraryDownloadActionBtn tapScaleBtn"
@@ -232,9 +266,9 @@ export const LibraryView = React.memo(function LibraryView({
                           }}
                         >
                           {isBusy ? (
-                            <DownloadRingIcon status={dl.status} progress={dl.progress} size={30} />
+                            <DownloadRingIcon status={dl.status} progress={dl.progress} size={28} />
                           ) : (
-                            <Trash2 size={16} strokeWidth={2} />
+                            <Trash2 size={15.5} strokeWidth={2} />
                           )}
                         </button>
                       </div>

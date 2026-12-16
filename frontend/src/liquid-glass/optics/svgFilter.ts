@@ -33,6 +33,56 @@ const ISOLATE_BLUE_MATRIX =
 export const DEFAULT_CLEAR_MICRO_BLUR_PX = 0.3;
 
 /**
+ * Blur thresholds for automatic optical refraction attenuation:
+ * - `blur <= 4.0px`: 100% full Snell refraction & RGB dispersion (preserves light/balanced/vivid crispness).
+ * - `4.0px < blur < 7.5px`: smoothly scales down refraction amplitude/bevel, drops 3-pass RGB
+ *   chromatic dispersion above 5.5px, and halves displacement map resolution (3–4x faster GPU).
+ * - `blur >= 7.5px`: callers bypass SVG `<feDisplacementMap>` completely and render via native
+ *   hardware-accelerated CSS `backdrop-filter: blur(...)` while keeping vector rim highlights.
+ */
+export const HIGH_BLUR_ATTENUATION_START_PX = 4.0;
+export const HIGH_BLUR_SVG_BYPASS_PX = 7.5;
+
+export interface HighBlurAttenuation {
+  bypassSvg: boolean;
+  refractionAmountScale: number;
+  refractionHeightScale: number;
+  chromaticScale: number;
+  maxMapScale: number;
+}
+
+export function computeHighBlurAttenuation(blur: number): HighBlurAttenuation {
+  const b = Number.isFinite(blur) ? Math.max(0, blur) : 0;
+  if (b <= HIGH_BLUR_ATTENUATION_START_PX) {
+    return {
+      bypassSvg: false,
+      refractionAmountScale: 1,
+      refractionHeightScale: 1,
+      chromaticScale: 1,
+      maxMapScale: 1,
+    };
+  }
+  if (b >= HIGH_BLUR_SVG_BYPASS_PX) {
+    return {
+      bypassSvg: true,
+      refractionAmountScale: 0,
+      refractionHeightScale: 0,
+      chromaticScale: 0,
+      maxMapScale: 0.5,
+    };
+  }
+  const t = (b - HIGH_BLUR_ATTENUATION_START_PX) / (HIGH_BLUR_SVG_BYPASS_PX - HIGH_BLUR_ATTENUATION_START_PX);
+  const chromaticScale = b >= 5.5 ? 0 : Math.max(0, 1 - (b - HIGH_BLUR_ATTENUATION_START_PX) / 1.5);
+  return {
+    bypassSvg: false,
+    refractionAmountScale: Number((1 - 0.78 * t).toFixed(3)),
+    refractionHeightScale: Number((1 - 0.50 * t).toFixed(3)),
+    chromaticScale: Number(chromaticScale.toFixed(3)),
+    maxMapScale: b >= 4.5 ? 0.5 : 1,
+  };
+}
+
+/**
  * Fallback scale spread factor when `buildDispersionPasses` is invoked directly
  * without 3-map `dispersionMaps`.
  */
@@ -223,22 +273,44 @@ export function buildSvgFilterSpec(
   const width = Math.max(2, Math.round(dimensions.width));
   const height = Math.max(2, Math.round(dimensions.height));
 
-  const wantsBevel =
-    width >= 2 &&
-    height >= 2 &&
-    config.refractionAmount > 0 &&
-    config.refractionHeight > 0 &&
-    config.ior > 1.0 + 1e-6;
   const hasZoom =
     width >= 2 &&
     height >= 2 &&
     (Math.abs(config.backdropScale.x - 1) > 1e-3 ||
       Math.abs(config.backdropScale.y - 1) > 1e-3);
+
+  const blurAtten = hasZoom
+    ? {
+        bypassSvg: false,
+        refractionAmountScale: 1,
+        refractionHeightScale: 1,
+        chromaticScale: 1,
+        maxMapScale: 1,
+      }
+    : computeHighBlurAttenuation(config.blur);
+
+  const effectiveRefractionAmount = config.refractionAmount * blurAtten.refractionAmountScale;
+  const effectiveRefractionHeight = config.refractionHeight * blurAtten.refractionHeightScale;
+  const effectiveChromatic = config.chromaticAberration * blurAtten.chromaticScale;
+  const effectiveMapScale = Math.min(config.quality.mapScale, blurAtten.maxMapScale);
+
+  const wantsBevel =
+    width >= 2 &&
+    height >= 2 &&
+    effectiveRefractionAmount > 0.25 &&
+    effectiveRefractionHeight > 0.25 &&
+    config.ior > 1.0 + 1e-6;
   const wantsRefraction = wantsBevel || hasZoom;
 
   let displacementMap: DisplacementMapResult | null = null;
   if (wantsRefraction) {
-    const mapParams = buildDisplacementMapParams(config, { width, height });
+    const mapParams: DisplacementMapParams = {
+      ...buildDisplacementMapParams(config, { width, height }),
+      refractionAmount: Number(effectiveRefractionAmount.toFixed(2)),
+      refractionHeight: Number(effectiveRefractionHeight.toFixed(2)),
+      chromaticAberration: effectiveChromatic,
+      mapScale: effectiveMapScale,
+    };
     displacementMap = cache.getOrCreate(mapParams, generateDisplacementMap);
   }
 
@@ -261,10 +333,10 @@ export function buildSvgFilterSpec(
     hasRefraction &&
     wantsBevel &&
     displacementMap !== null &&
-    config.chromaticAberration > 1e-4
+    effectiveChromatic > 1e-4
       ? buildDispersionPasses(
           displacementMap.scale,
-          config.chromaticAberration,
+          effectiveChromatic,
           displacementMap.dispersionMaps
         )
       : null;
